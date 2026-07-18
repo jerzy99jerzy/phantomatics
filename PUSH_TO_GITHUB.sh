@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # One-shot: set your username, rewrite placeholders, push to GitHub (public).
+#
+# KOLEJNOSC: jesli chcesz przepisac autora commitow z dev@hbcc.local na swoj,
+# uruchom NAJPIERW REWRITE_AUTHOR.sh, a dopiero potem ten skrypt. Przepisanie
+# historii po publicznym pushu wymaga force-push i psuje istniejace klony.
+#
 # Usage:  GH_USER=twoj_username bash PUSH_TO_GITHUB.sh
 set -euo pipefail
 
