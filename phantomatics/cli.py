@@ -1,0 +1,223 @@
+"""Phantomatics CLI - Sprint 2.
+
+  python -m phantomatics.cli fixture --out data/
+  python -m phantomatics.cli detect --snapshot data/events.parquet \
+      [--truth data/ground_truth.json] [--out reports/] \
+      [--window 60] [--min-edge 0.15] [--min-size 3]
+
+`detect` reads ANY Parquet snapshot conforming to EVENT_SCHEMA - synthetic
+fixture and real vendor exports are interchangeable at this boundary.
+"""
+
+import argparse
+import dataclasses
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import duckdb
+
+from . import channels, detect, detect_bipartite, evaluate, fixture, meta, roles
+
+
+def cmd_fixture(args):
+    parquet, truth = fixture.write_fixture(args.out, seed=args.seed, adversarial=args.adversarial)
+    print(f"fixture written: {parquet}  (adversarial={args.adversarial})")
+    print(f"ground truth:    {truth}")
+    if getattr(args, "multi_origin", False):
+        mp, mt = fixture.write_multi_origin(args.out, seed=7)
+        print(f"multi-origin:    {mp}")
+        print(f"ground truth:    {mt}")
+
+
+def cmd_meta(args):
+    con = duckdb.connect()
+    con.execute(f"CREATE VIEW posts AS SELECT * FROM read_parquet('{args.snapshot}')")
+    metas = meta.detect_meta_clusters(con, window_s=args.window)
+
+    report = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "snapshot": args.snapshot,
+        "meta_clusters": [dataclasses.asdict(m) for m in metas],   # inference
+        "provenance": {
+            "meta_clusters": "inference - ORIGIN-level coordination (distinct sources, "
+            "same narrative in-window); defeats source-distribution evasion; feeds human review",
+        },
+    }
+    print(f"origin-level meta-clusters: {len(metas)}")
+    for m in metas:
+        print(f"  meta#{m.meta_id} score={m.score} origins={len(m.origins)} "
+              f"shared_narrative_buckets={m.n_shared_buckets}")
+        print(f"     origins: {', '.join(m.origins)}")
+
+    if args.truth:
+        truth = json.loads(open(args.truth).read())
+        coord = set(truth.get("meta_cluster_origins", []))
+        noise = set(truth.get("noise_origins", []))
+        if coord and metas:
+            best = max(metas, key=lambda m: len(set(m.origins) & coord))
+            s = set(best.origins)
+            tp = len(s & coord)
+            p = tp / len(s) if s else 0.0
+            rr = tp / len(coord) if coord else 0.0
+            f1 = 2 * p * rr / (p + rr) if (p + rr) else 0.0
+            leak = len(s & noise)
+            report["recovery_vs_ground_truth"] = {
+                "precision": round(p, 3), "recall": round(rr, 3), "f1": round(f1, 3),
+                "noise_leak": leak,
+            }
+            print(f"recovery vs truth: P={p:.2f} R={rr:.2f} F1={f1:.2f} noise_leak={leak}")
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "meta_report.json"
+    tmp = out_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    tmp.replace(out_path)
+    print(f"report: {out_path}")
+
+
+def cmd_detect(args):
+    con = duckdb.connect()
+    con.execute(f"CREATE VIEW posts AS SELECT * FROM read_parquet('{args.snapshot}')")
+    n_posts, n_authors = con.execute(
+        "SELECT count(*), count(DISTINCT author_id) FROM posts"
+    ).fetchone()
+
+    edges = channels.extract_all(con, coretweet_window_s=args.window)
+    per_channel_counts = {c: sum(1 for e in edges if e.channel == c) for c in channels.CHANNELS}
+
+    if args.engine == "bipartite":
+        clusters, graph, _bips = detect_bipartite.detect_clusters_bipartite(
+            con, coretweet_window_s=args.window,
+            min_edge_weight=args.min_edge, min_cluster_size=args.min_size,
+        )
+    else:
+        clusters, graph = detect.detect_clusters(
+            edges, min_edge_weight=args.min_edge, min_cluster_size=args.min_size,
+        )
+
+    report = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "snapshot": args.snapshot,
+        "params": {
+            "engine": args.engine,
+            "coretweet_window_s": args.window,
+            "min_edge_weight": args.min_edge,
+            "min_cluster_size": args.min_size,
+            "channel_weights": detect.CHANNEL_WEIGHTS,
+        },
+        "input": {"posts": n_posts, "authors": n_authors},           # measured
+        "edges_per_channel": per_channel_counts,                     # measured
+        "graph": {"vertices": graph.vcount(), "edges": graph.ecount()},
+        "clusters": [dataclasses.asdict(c) for c in clusters],       # inference
+        "provenance": {
+            "edges_per_channel": "measured",
+            "clusters": "inference - coordination suspicion, NOT proof of intent, NOT attribution",
+        },
+    }
+
+    # L3 roles for the top-ranked cluster (origin / amplifier / bridge / reach_out)
+    role_assignments = []
+    if clusters:
+        ra = roles.assign_roles(con, clusters[0].accounts)
+        role_assignments = [dataclasses.asdict(a) for a in ra]
+        report["top_cluster_roles"] = role_assignments      # inference
+        report["provenance"]["top_cluster_roles"] = (
+            "inference - structural role from retweet-flow; bridge = laundering "
+            "POSITION, not an intent claim; feeds human review, not an automated verdict"
+        )
+
+    if args.truth:
+        rec = evaluate.evaluate(clusters, args.truth)
+        report["recovery_vs_ground_truth"] = dataclasses.asdict(rec)
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "detection_report.json"
+    tmp = out_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    tmp.replace(out_path)
+
+    # console summary
+    print(f"posts={n_posts} authors={n_authors}")
+    print("edges per channel: " + ", ".join(f"{c}={n}" for c, n in per_channel_counts.items()))
+    print(f"fused graph: {graph.vcount()} vertices, {graph.ecount()} edges (post-pruning)")
+    print(f"clusters (size>={args.min_size}): {len(clusters)}")
+    for rank, c in enumerate(clusters[:5]):
+        cov = c.channel_coverage
+        # rank = pozycja w rankingu (0 = najwyzszy score); cid = surowy indeks
+        # spolecznosci z Leiden, ktory NIE odpowiada rankingowi i rozni sie miedzy
+        # silnikami. Wczesniej drukowalismy cid jako "#", co mylnie sugerowalo, ze
+        # silniki daja rozne top-klastry - w rzeczywistosci top-ranked jest identyczny.
+        print(
+            f"  rank {rank} (leiden_cid={c.cluster_id}) score={c.score} "
+            f"(dens={c.density} x corrob={c.corroboration} x mass={c.mass}) "
+            f"size={len(c.accounts)}"
+        )
+        print(
+            f"       coverage: shared_src={cov['shared_source']} infra={cov['infra_domain']} "
+            f"phash={cov['content_phash']} neardup={cov['content_neardup']} "
+            f"coretweet={cov['temporal_coretweet']}"
+        )
+        for n in c.notes:
+            print(f"       note: {n}")
+
+    if role_assignments:
+        print("top-cluster roles (L3, inference - feeds human review):")
+        for a in role_assignments:
+            if a["role"] in ("origin", "bridge", "reach_out"):
+                print(
+                    f"  {a['role']:10} {a['account']:24} "
+                    f"in_cl={a['in_cluster']} in_ext={a['in_external']} "
+                    f"out_cl={a['out_cluster']} bscore={a['bridge_score']}"
+                )
+        n_amp = sum(1 for a in role_assignments if a["role"] == "amplifier")
+        print(f"  amplifiers: {n_amp}")
+
+    if args.truth:
+        r = report["recovery_vs_ground_truth"]
+        print(
+            f"recovery vs truth: P={r['precision']} R={r['recall']} F1={r['f1']} "
+            f"jaccard={r['jaccard']} FP={r['false_positives']} FN={r['false_negatives']}"
+        )
+    print(f"report: {out_path}")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="phantomatics")
+    sub = p.add_subparsers(required=True)
+
+    f = sub.add_parser("fixture", help="generate synthetic world + ground truth")
+    f.add_argument("--out", default="data")
+    f.add_argument("--seed", type=int, default=42)
+    f.add_argument("--adversarial", action="store_true",
+                   help="adaptation-hardened cluster: domain rotation + jitter + unique text")
+    f.add_argument("--multi-origin", action="store_true",
+                   help="source-distribution world: shared_source defeated, coordination at origin level")
+    f.set_defaults(func=cmd_fixture)
+
+    d = sub.add_parser("detect", help="run coordination detection on a Parquet snapshot")
+    d.add_argument("--snapshot", required=True)
+    d.add_argument("--truth", default=None)
+    d.add_argument("--out", default="reports")
+    d.add_argument("--window", type=int, default=60)
+    d.add_argument("--min-edge", type=float, default=0.15)
+    d.add_argument("--min-size", type=int, default=3)
+    d.add_argument("--engine", choices=["pairwise", "bipartite"], default="bipartite",
+                   help="pairwise = original O(k^2); bipartite = sparse projection (default, efficient)")
+    d.set_defaults(func=cmd_detect)
+
+    mt = sub.add_parser("meta", help="origin-level meta-cluster detection (Sprint 4)")
+    mt.add_argument("--snapshot", required=True)
+    mt.add_argument("--truth", default=None)
+    mt.add_argument("--out", default="reports")
+    mt.add_argument("--window", type=int, default=3600)
+    mt.set_defaults(func=cmd_meta)
+
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

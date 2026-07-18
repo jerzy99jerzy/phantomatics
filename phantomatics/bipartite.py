@@ -1,0 +1,178 @@
+"""Bipartite account-token core - the efficient replacement for the O(k^2)
+pairwise edge materialization in channels.py.
+
+Motivation (from the Sprint 2/3 audit):
+  - pairwise materialization is O(sum_t k_t^2) in token popularity: one token in
+    500 accounts = 125k edges. An adversary who knows the pipeline injects a
+    popular token to blow up memory before anything is detected (DoS on the
+    detector itself).
+  - the hard popularity cap that mitigated this ALSO silently drops legitimate
+    mid-size coordination (a 40-account campaign exceeds cap=25 and vanishes).
+  - flat pairwise fusion loses WHICH token connects WHICH accounts - the exact
+    thing L2 attribution and cluster-splitting need.
+
+Method:
+  Represent each channel as a sparse bipartite incidence matrix B (accounts x
+  tokens), entries IDF-weighted per token. The coordination graph is the
+  weighted projection A = B @ B.T (accounts x accounts), computed as a sparse
+  matmul - no per-pair Python loop. IDF lives IN the matrix, so popular tokens
+  are down-weighted continuously instead of hard-capped. B is retained, so the
+  token that links a cluster is recoverable (structure preserved).
+
+A "token" is channel-specific:
+  infra_domain    -> domain string
+  content_phash   -> perceptual hash
+  content_neardup -> SimHash LSH band bucket (near-dup accounts share a bucket)
+  shared_source   -> the amplified source author_id
+  temporal_coretweet -> (target_post, time_bucket) - accounts co-retweeting the
+                        same post in the same short bucket share a token
+
+This unifies all five channels under ONE mechanism. Adding a channel = defining
+its tokenization, not writing another O(k^2) loop.
+"""
+
+import math
+from dataclasses import dataclass
+
+import duckdb
+import numpy as np
+import scipy.sparse as sp
+
+# reuse the SimHash from channels for the neardup tokenization
+from .channels import _simhash64
+
+
+@dataclass
+class Bipartite:
+    channel: str
+    accounts: list[str]                 # row index -> account_id
+    tokens: list[str]                   # col index -> token
+    B: sp.csr_matrix                    # accounts x tokens, IDF-weighted
+    acct_index: dict[str, int]
+
+    def project(self) -> sp.csr_matrix:
+        """Weighted account-account coordination graph A = B @ B.T, diagonal zeroed.
+        Sparse matmul: cost scales with nnz, not with sum_t k_t^2 materialized."""
+        A = (self.B @ self.B.T).tocsr()
+        A.setdiag(0)
+        A.eliminate_zeros()
+        return A
+
+
+def _incidence(
+    account_tokens: dict[str, list[str]],
+    idf_floor_k: int = 1,
+) -> tuple[list[str], list[str], sp.csr_matrix]:
+    """Build IDF-weighted incidence from {account: [tokens]}.
+
+    IDF weight for a token shared by k accounts = 1/log2(1+k). No hard cap: a
+    token in many accounts gets a small-but-nonzero weight, so mid-size
+    coordination survives (unlike the old cap=25 which erased it). Tokens in a
+    single account carry no coordination signal and are dropped.
+    """
+    # token -> distinct account count (popularity)
+    pop: dict[str, int] = {}
+    for acct, toks in account_tokens.items():
+        for t in set(toks):
+            pop[t] = pop.get(t, 0) + 1
+    keep_tokens = [t for t, k in pop.items() if k >= 2]
+    tok_index = {t: j for j, t in enumerate(keep_tokens)}
+
+    accounts = sorted(account_tokens)
+    acct_index = {a: i for i, a in enumerate(accounts)}
+
+    rows, cols, data = [], [], []
+    for acct, toks in account_tokens.items():
+        i = acct_index[acct]
+        for t in set(toks):
+            j = tok_index.get(t)
+            if j is None:
+                continue
+            idf = 1.0 / math.log2(1 + pop[t])
+            rows.append(i)
+            cols.append(j)
+            data.append(idf)
+
+    B = sp.csr_matrix(
+        (data, (rows, cols)),
+        shape=(len(accounts), len(keep_tokens)),
+        dtype=np.float64,
+    )
+    return accounts, keep_tokens, B, acct_index
+
+
+# ---------------------------------------------------------- tokenizers per channel ---
+
+def _tok_shared_token(con, list_column: str) -> dict[str, list[str]]:
+    q = f"""
+        SELECT author_id, unnest({list_column}) AS tok
+        FROM posts
+        WHERE {list_column} IS NOT NULL AND len({list_column}) > 0
+    """
+    out: dict[str, list[str]] = {}
+    for acct, tok in con.execute(q).fetchall():
+        out.setdefault(acct, []).append(str(tok))
+    return out
+
+
+def _tok_shared_source(con) -> dict[str, list[str]]:
+    q = """
+        SELECT author_id, retweeted_author_id
+        FROM posts
+        WHERE is_retweet AND retweeted_author_id IS NOT NULL
+          AND author_id <> retweeted_author_id
+    """
+    out: dict[str, list[str]] = {}
+    for acct, src in con.execute(q).fetchall():
+        out.setdefault(acct, []).append("src:" + str(src))
+    return out
+
+
+def _tok_coretweet(con, window_s: int) -> dict[str, list[str]]:
+    """Token = (target_post, time_bucket). Two accounts retweeting the same post
+    in the same window-sized bucket share a token. Bucketing replaces the O(n^2)
+    self-join with a groupby - same tight-window semantics, linear cost."""
+    q = f"""
+        SELECT author_id,
+               retweeted_post_id || ':' ||
+               CAST(floor(epoch(created_at) / {int(window_s)}) AS BIGINT) AS tok
+        FROM posts
+        WHERE is_retweet AND retweeted_post_id IS NOT NULL
+    """
+    out: dict[str, list[str]] = {}
+    for acct, tok in con.execute(q).fetchall():
+        out.setdefault(acct, []).append("ct:" + str(tok))
+    return out
+
+
+def _tok_neardup(con, bands: int = 4) -> dict[str, list[str]]:
+    """Token = LSH band bucket of the text SimHash. Accounts whose original texts
+    fall in the same band bucket are near-dup candidates. Replaces the pairwise
+    hamming verification with bucket co-membership (a good approximation at the
+    graph level; exact hamming can refine edges later if needed)."""
+    rows = con.execute(
+        "SELECT author_id, text FROM posts WHERE NOT is_retweet AND text IS NOT NULL"
+    ).fetchall()
+    band_bits = 64 // bands
+    out: dict[str, list[str]] = {}
+    for acct, text in rows:
+        sh = _simhash64(text)
+        for b in range(bands):
+            bucket = (sh >> (b * band_bits)) & ((1 << band_bits) - 1)
+            out.setdefault(acct, []).append(f"nd:{b}:{bucket}")
+    return out
+
+
+TOKENIZERS = {
+    "infra_domain": lambda con, **kw: _tok_shared_token(con, "domains"),
+    "content_phash": lambda con, **kw: _tok_shared_token(con, "media_phashes"),
+    "shared_source": lambda con, **kw: _tok_shared_source(con),
+    "temporal_coretweet": lambda con, window_s=60, **kw: _tok_coretweet(con, window_s),
+    "content_neardup": lambda con, **kw: _tok_neardup(con),
+}
+
+
+def build_bipartite(con: duckdb.DuckDBPyConnection, channel: str, **kw) -> Bipartite:
+    account_tokens = TOKENIZERS[channel](con, **kw)
+    accounts, tokens, B, acct_index = _incidence(account_tokens)
+    return Bipartite(channel=channel, accounts=accounts, tokens=tokens, B=B, acct_index=acct_index)

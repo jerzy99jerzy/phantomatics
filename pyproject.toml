@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phantomatics"
+version = "0.5.0"
+description = "Coordinated inauthentic behaviour detection: coordination without attribution, with adversary-adaptation testing built in."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "HBCC" }]
+keywords = [
+    "disinformation", "coordinated-inauthentic-behaviour", "cib",
+    "influence-operations", "osint", "cti", "graph", "community-detection",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Topic :: Security",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    "duckdb>=1.0",
+    "pyarrow>=15",
+    "python-igraph>=0.11",
+    "leidenalg>=0.10",
+    "scipy>=1.11",
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.urls]
+Homepage = "https://github.com/HBCC/phantomatics"
+Documentation = "https://github.com/HBCC/phantomatics/tree/main/docs"
+
+[project.scripts]
+phantomatics = "phantomatics.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["phantomatics*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

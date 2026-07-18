@@ -1,0 +1,187 @@
+"""Detection on the bipartite core - the efficient path.
+
+Fuses per-channel sparse projections A_c = B_c B_c^T with the red-team channel
+weights, runs Leiden on the fused sparse graph, and scores clusters with the
+SAME density x corroboration x mass formula as detect.py. Drop-in equivalent of
+detect.detect_clusters, but O(nnz) instead of O(sum_t k_t^2).
+
+Retains the per-channel bipartite matrices, so for any detected cluster we can
+answer 'which tokens hold this cluster together' - the structure the flat
+pairwise graph discarded.
+"""
+
+import math
+from dataclasses import dataclass, field
+
+import igraph as ig
+import leidenalg as la
+import numpy as np
+import scipy.sparse as sp
+
+from .bipartite import Bipartite, build_bipartite
+from .channels import CHANNELS
+from .scoring import CHANNEL_WEIGHTS, MASS_KNEE, score_cluster
+
+
+@dataclass
+class Cluster:
+    cluster_id: int
+    accounts: list[str]
+    score: float
+    density: float
+    corroboration: float
+    mass: float
+    channel_strength: dict[str, float]
+    channel_coverage: dict[str, float]
+    n_internal_edges: int
+    top_tokens: dict[str, list[str]] = field(default_factory=dict)  # channel -> linking tokens
+    notes: list[str] = field(default_factory=list)
+
+
+def _normalize_sparse(A: sp.csr_matrix) -> sp.csr_matrix:
+    """Max-scale nonzero entries to [0,1] (matches detect.py per-channel norm)."""
+    if A.nnz == 0:
+        return A
+    mx = A.data.max()
+    if mx > 0:
+        A = A.copy()
+        A.data = A.data / mx
+    return A
+
+
+def detect_clusters_bipartite(
+    con,
+    coretweet_window_s: int = 60,
+    min_edge_weight: float = 0.15,
+    min_cluster_size: int = 3,
+    seed: int = 1,
+) -> tuple[list[Cluster], ig.Graph, dict[str, Bipartite]]:
+    # 1. per-channel bipartite + normalized projection
+    bips: dict[str, Bipartite] = {}
+    projections: dict[str, sp.csr_matrix] = {}
+    all_accounts: set[str] = set()
+    for ch in CHANNELS:
+        bp = build_bipartite(con, ch, window_s=coretweet_window_s)
+        bips[ch] = bp
+        projections[ch] = _normalize_sparse(bp.project())
+        all_accounts.update(bp.accounts)
+
+    accounts = sorted(all_accounts)
+    idx = {a: i for i, a in enumerate(accounts)}
+    n = len(accounts)
+
+    # 2. fuse into one weighted sparse graph on the shared account index
+    fused = sp.csr_matrix((n, n), dtype=np.float64)
+    reindexed: dict[str, sp.csr_matrix] = {}
+    for ch, A in projections.items():
+        bp = bips[ch]
+        if A.nnz == 0:
+            reindexed[ch] = sp.csr_matrix((n, n))
+            continue
+        # remap channel-local indices to global account index
+        remap = np.array([idx[a] for a in bp.accounts])
+        A = A.tocoo()
+        R = sp.csr_matrix(
+            (A.data, (remap[A.row], remap[A.col])), shape=(n, n)
+        )
+        reindexed[ch] = R
+        fused = fused + CHANNEL_WEIGHTS[ch] * R
+
+    fused = sp.triu(fused, k=1).tocsr()  # undirected, upper triangle
+    if fused.nnz == 0:
+        return [], ig.Graph(), bips
+
+    # 3. prune weak edges, build igraph
+    coo = fused.tocoo()
+    mask = coo.data >= min_edge_weight
+    edges = list(zip(coo.row[mask].tolist(), coo.col[mask].tolist()))
+    weights = coo.data[mask].tolist()
+    if not edges:
+        return [], ig.Graph(), bips
+
+    used = sorted({v for e in edges for v in e})
+    local = {v: i for i, v in enumerate(used)}
+    g = ig.Graph(
+        n=len(used),
+        edges=[(local[a], local[b]) for a, b in edges],
+        edge_attrs={"weight": weights},
+        vertex_attrs={"name": [accounts[v] for v in used]},
+    )
+
+    part = la.find_partition(
+        g, la.ModularityVertexPartition, weights="weight", n_iterations=-1, seed=seed
+    )
+
+    # helper: per-channel strength/coverage on the reindexed sparse matrices
+    def channel_stats(member_global: list[int]):
+        strength, coverage = {}, {}
+        m = len(member_global)
+        n_pairs = m * (m - 1) / 2
+        gset = set(member_global)
+        for ch, R in reindexed.items():
+            sub = R[member_global, :][:, member_global].tocoo()
+            vals = [v for r, c, v in zip(sub.row, sub.col, sub.data) if r < c]
+            strength[ch] = (sum(vals) / len(vals)) if vals else 0.0
+            coverage[ch] = (len(vals) / n_pairs) if n_pairs else 0.0
+        return strength, coverage
+
+    clusters: list[Cluster] = []
+    for cid, members in enumerate(part):
+        if len(members) < min_cluster_size:
+            continue
+        names = sorted(g.vs[m]["name"] for m in members)
+        member_global = [idx[nm] for nm in names]
+        strength, coverage = channel_stats(member_global)
+
+        internal_edges = sum(
+            1 for e in g.es
+            if g.vs[e.source]["name"] in set(names) and g.vs[e.target]["name"] in set(names)
+        )
+
+        # Same scorer as the pairwise engine - see scoring.py. Sharing it is what
+        # makes engine equivalence a property of the code rather than a coincidence
+        # maintained by hand in two places.
+        sc = score_cluster(strength, coverage, internal_edges, channels=CHANNELS)
+        score, density, corroboration, mass = sc.score, sc.density, sc.corroboration, sc.mass
+
+        # which tokens hold this cluster together (structure the flat graph lost)
+        top_tokens = _linking_tokens(bips, names, top_k=3)
+
+        notes = []
+        if coverage["infra_domain"] > 0.5:
+            notes.append("high infra coverage - verify origin vs amplifier (human review)")
+        if coverage["shared_source"] > 0.5 and coverage["infra_domain"] < 0.2:
+            notes.append("shared-source dominant, infra weak - consistent with domain rotation (adaptation)")
+
+        clusters.append(
+            Cluster(
+                cluster_id=cid, accounts=names, score=round(score, 4),
+                density=round(density, 4), corroboration=round(corroboration, 4),
+                mass=round(mass, 4),
+                channel_strength={c: round(v, 4) for c, v in strength.items()},
+                channel_coverage={c: round(v, 4) for c, v in coverage.items()},
+                n_internal_edges=internal_edges, top_tokens=top_tokens, notes=notes,
+            )
+        )
+
+    clusters.sort(key=lambda c: c.score, reverse=True)
+    return clusters, g, bips
+
+
+def _linking_tokens(bips: dict[str, Bipartite], member_names: list[str], top_k: int = 3):
+    """For each channel, the tokens most shared within the cluster - the concrete
+    evidence (which domain, which source, which text bucket) linking members.
+    This is what L2 attribution consumes and what the flat pairwise graph erased."""
+    out: dict[str, list[str]] = {}
+    members = set(member_names)
+    for ch, bp in bips.items():
+        rows = [bp.acct_index[a] for a in member_names if a in bp.acct_index]
+        if not rows or bp.B.shape[1] == 0:
+            continue
+        sub = bp.B[rows, :]
+        col_counts = np.asarray((sub > 0).sum(axis=0)).ravel()
+        top = np.argsort(-col_counts)[:top_k]
+        toks = [bp.tokens[j] for j in top if col_counts[j] >= 2]
+        if toks:
+            out[ch] = toks
+    return out

@@ -1,0 +1,119 @@
+"""Single home for cluster scoring - weights, constants, and the formula.
+
+WHY THIS FILE EXISTS (Debt-2 from the code review): the formula
+`density x corroboration x mass` was implemented TWICE (detect.py and
+detect_bipartite.py) and MASS_KNEE existed in three versions - imported in one
+place, hardcoded as 5.0 in meta.py against 20.0 in the main scorer. Changing the
+scoring model meant editing 2-3 sites and hoping none was missed. Now both
+engines and the meta layer call one function; drift is structurally impossible.
+
+The three factors are not decoration - each blocks a distinct attack on the
+ranking, and they multiply (not sum) so a cluster must hold up on ALL three:
+
+  density       - raw coordination-signal intensity. Measures the attack surface
+                  of the cluster itself.
+  corroboration - how well-evidenced. Blocks single-channel adaptation: an
+                  adversary who defeats four channels should not be able to hide
+                  behind the fifth being "only one signal".
+  mass          - saturating evidentiary mass. Blocks detector-poisoning (a dense
+                  micro-cluster injected to outrank the real signal) at the low
+                  end, and size-dominance (a huge organic community winning on
+                  volume) at the high end.
+"""
+
+from dataclasses import dataclass
+
+# Red-team weighting, ordered by resistance to adversary adaptation:
+#   shared_source - last to fall; abandoning it means abandoning the operation
+#   infra_domain  - strong when SHARED, but domain rotation is a cheap counter
+#   content_*     - defeated by unique LLM text / per-asset perturbation
+#   temporal      - falls first; jitter breaks the co-retweet window
+#
+# shared_source=4.0 is an EMPIRICAL inflection from a weight sweep, not intuition:
+# below 4.0 the true cluster loses rank-0 to a diffuse noise cluster on the
+# adversarial fixture; at >=4.0 it recovers rank-0 in both worlds (F1 1.0 naive,
+# 0.96 adversarial). Higher adds nothing, so 4.0 avoids overfitting the channel.
+CHANNEL_WEIGHTS: dict[str, float] = {
+    "shared_source": 4.0,
+    "infra_domain": 2.5,
+    "content_phash": 2.0,
+    "content_neardup": 2.0,
+    "temporal_coretweet": 1.0,
+}
+
+# Soft knee for evidentiary mass: at MASS_KNEE internal edges mass ~= 0.5,
+# asymptotic to 1. Chosen so a 3-account micro-cluster is heavily damped while a
+# real multi-account cluster saturates.
+MASS_KNEE: float = 20.0
+
+# Meta-layer (origin-level) uses a smaller knee: coordinated origin SETS are
+# inherently small (5-10 sources), so a knee of 20 would damp every legitimate
+# meta-cluster to near-zero. Explicit and named, rather than a magic 5.0 buried
+# in meta.py - the divergence is intentional and now visible in one place.
+META_MASS_KNEE: float = 5.0
+
+
+@dataclass(frozen=True)
+class Score:
+    """Scoring breakdown. Kept as a value object so reports can show WHY a
+    cluster ranked where it did, not just the final number - a bare score is
+    not reviewable by a human, and every output of this system is meant to be."""
+    score: float
+    density: float
+    corroboration: float
+    mass: float
+    breadth: float
+    peak: float
+
+
+def score_cluster(
+    strength: dict[str, float],
+    coverage: dict[str, float],
+    internal_edges: int,
+    channels: tuple[str, ...] | None = None,
+    weights: dict[str, float] | None = None,
+    knee: float = MASS_KNEE,
+) -> Score:
+    """Score one cluster from its per-channel stats.
+
+    strength[c] - mean normalized edge weight of channel c inside the cluster
+    coverage[c] - fraction of internal pairs connected in channel c
+    internal_edges - count of fused edges inside the cluster
+
+    coverage carries most of the information: one strong pair is not a cluster,
+    consistent coverage is.
+    """
+    weights = weights or CHANNEL_WEIGHTS
+    channels = channels or tuple(weights)
+    total_w = sum(weights.values())
+
+    density = sum(weights[c] * strength.get(c, 0.0) * coverage.get(c, 0.0) for c in channels)
+    density /= total_w
+
+    # breadth: weighted fraction of channels showing any signal (multi-channel
+    # agreement - the "never trust a single channel" rule made numeric)
+    active_w = sum(weights[c] for c in channels if coverage.get(c, 0.0) > 0)
+    breadth = active_w / total_w
+
+    # peak: strongest single channel's (strength * coverage).
+    #
+    # WHY max(breadth, peak) AND NOT breadth ALONE: pure breadth was a logical
+    # defect. Under adversary adaptation the true cluster may survive on ONE
+    # resistant channel (shared_source at full coverage) while noise clusters
+    # show many weak accidental channels. Breadth alone then rewards the noise -
+    # the rule "don't trust a single channel" turned against the only channel
+    # that survived. peak lets one highly-corroborated channel carry a cluster.
+    peak = max((strength.get(c, 0.0) * coverage.get(c, 0.0)) for c in channels) if channels else 0.0
+
+    corroboration = max(breadth, peak)
+    mass = internal_edges / (internal_edges + knee) if (internal_edges + knee) else 0.0
+    score = density * corroboration * mass
+
+    return Score(
+        score=round(score, 4),
+        density=round(density, 4),
+        corroboration=round(corroboration, 4),
+        mass=round(mass, 4),
+        breadth=round(breadth, 4),
+        peak=round(peak, 4),
+    )

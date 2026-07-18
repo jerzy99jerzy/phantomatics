@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Test / tooling
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# Generated artifacts - all regenerable via `phantomatics fixture`
+data/*.parquet
+data/*.json
+data/*.tmp
+reports/
+reports_*/
+*.tmp
+
+# Secrets - keys live in the OS keychain under HBCC_*, never in the repo
+.env
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
