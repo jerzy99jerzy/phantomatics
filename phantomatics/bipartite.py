@@ -163,12 +163,34 @@ def _tok_neardup(con, bands: int = 4) -> dict[str, list[str]]:
     return out
 
 
+def _tok_hashtag(con) -> dict[str, list[str]]:
+    """Token = hashtag. Accounts pushing the same hashtags are a classic
+    coordination signal - and, critically, one that SURVIVES real-world data
+    export when retweet structure and unwrapped URLs do not. Added after IRA data
+    showed four of five original channels going dark; hashtags were a strong,
+    unused signal sitting in the text.
+
+    DuckDB regex to pull #tags from text; lowercased for matching.
+    """
+    q = r"""
+        SELECT author_id, lower(unnest(regexp_extract_all(text, '#(\w+)', 1))) AS tok
+        FROM posts
+        WHERE text IS NOT NULL AND text LIKE '%#%'
+    """
+    out: dict[str, list[str]] = {}
+    for acct, tok in con.execute(q).fetchall():
+        if tok:
+            out.setdefault(acct, []).append("ht:" + str(tok))
+    return out
+
+
 TOKENIZERS = {
     "infra_domain": lambda con, **kw: _tok_shared_token(con, "domains"),
     "content_phash": lambda con, **kw: _tok_shared_token(con, "media_phashes"),
     "shared_source": lambda con, **kw: _tok_shared_source(con),
     "temporal_coretweet": lambda con, window_s=60, **kw: _tok_coretweet(con, window_s),
     "content_neardup": lambda con, **kw: _tok_neardup(con),
+    "content_hashtag": lambda con, **kw: _tok_hashtag(con),
 }
 
 

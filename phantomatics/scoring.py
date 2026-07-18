@@ -38,6 +38,7 @@ CHANNEL_WEIGHTS: dict[str, float] = {
     "infra_domain": 2.5,
     "content_phash": 2.0,
     "content_neardup": 2.0,
+    "content_hashtag": 2.0,
     "temporal_coretweet": 1.0,
 }
 

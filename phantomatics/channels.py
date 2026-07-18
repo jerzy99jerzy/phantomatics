@@ -212,9 +212,45 @@ CHANNELS = (
     "infra_domain",
     "content_phash",
     "content_neardup",
+    "content_hashtag",
     "temporal_coretweet",
     "shared_source",
 )
+
+
+def _token_map_to_edges(acct_tokens: dict, channel: str) -> list["Edge"]:
+    """IDF-weighted account-account edges from {account: set(tokens)}.
+    Shared home for the token->pairs pattern used by newer channels."""
+    from collections import defaultdict
+    token_accts: dict = defaultdict(set)
+    for acct, toks in acct_tokens.items():
+        for t in toks:
+            token_accts[t].add(acct)
+    weights: dict = defaultdict(float)
+    for t, accts in token_accts.items():
+        k = len(accts)
+        if k < 2:
+            continue
+        idf = 1.0 / math.log2(1 + k)
+        accts = sorted(accts)
+        for i in range(len(accts)):
+            for j in range(i + 1, len(accts)):
+                weights[_pair(accts[i], accts[j])] += idf
+    return [Edge(u, v, w, channel) for (u, v), w in weights.items()]
+
+
+def hashtag_edges(con: duckdb.DuckDBPyConnection) -> list[Edge]:
+    """Pairwise counterpart of the bipartite hashtag channel. Accounts sharing
+    hashtags, IDF-weighted. Kept so the pairwise oracle covers all channels."""
+    q = r"""
+        SELECT author_id, lower(unnest(regexp_extract_all(text, '#(\w+)', 1))) AS tok
+        FROM posts WHERE text IS NOT NULL AND text LIKE '%#%'
+    """
+    acct_tokens: dict[str, set] = {}
+    for acct, tok in con.execute(q).fetchall():
+        if tok:
+            acct_tokens.setdefault(acct, set()).add(tok)
+    return _token_map_to_edges(acct_tokens, "content_hashtag")
 
 
 def extract_all(con: duckdb.DuckDBPyConnection, coretweet_window_s: int = 60) -> list[Edge]:
@@ -222,6 +258,7 @@ def extract_all(con: duckdb.DuckDBPyConnection, coretweet_window_s: int = 60) ->
     edges += shared_token_edges(con, "domains", "infra_domain")
     edges += shared_token_edges(con, "media_phashes", "content_phash")
     edges += neardup_edges(con)
+    edges += hashtag_edges(con)
     edges += coretweet_edges(con, window_s=coretweet_window_s)
     edges += shared_source_edges(con)
     return edges

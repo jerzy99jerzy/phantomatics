@@ -20,6 +20,38 @@ import duckdb
 from . import channels, detect, detect_bipartite, evaluate, fixture, meta, roles
 
 
+def cmd_ingest(args):
+    """Convert a real-world dataset (via an adapter) into an EVENT_SCHEMA Parquet
+    snapshot, and print the channel-availability report so downstream recovery is
+    read with dead channels in mind."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from .schema import EVENT_SCHEMA
+
+    if args.format == "ira":
+        from .adapters.ira import load_ira_csv
+        rows, rep = load_ira_csv(args.input, limit=args.limit)
+    else:
+        raise SystemExit(f"unknown format: {args.format}")
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "events.parquet"
+    tmp = out_path.with_suffix(".parquet.tmp")
+    pq.write_table(pa.Table.from_pylist(rows, schema=EVENT_SCHEMA), tmp)
+    tmp.replace(out_path)
+
+    print(f"ingested {rep.rows_out}/{rep.rows_in} rows, {rep.accounts} accounts")
+    print(f"retweets: {rep.retweets} (target recovered: {rep.retweets_with_target})")
+    print(f"URL tokens: {rep.domains_extracted}, t.co-only: {rep.tco_shortened}")
+    print("channel availability on this source:")
+    for ch, status in rep.channel_availability.items():
+        print(f"  {ch}: {status}")
+    for note in rep.notes:
+        print(f"  note: {note}")
+    print(f"snapshot: {out_path}")
+
+
 def cmd_fixture(args):
     parquet, truth = fixture.write_fixture(args.out, seed=args.seed, adversarial=args.adversarial)
     print(f"fixture written: {parquet}  (adversarial={args.adversarial})")
@@ -187,6 +219,13 @@ def cmd_detect(args):
 def main():
     p = argparse.ArgumentParser(prog="phantomatics")
     sub = p.add_subparsers(required=True)
+
+    ing = sub.add_parser("ingest", help="convert a real dataset into a Parquet snapshot via an adapter")
+    ing.add_argument("--input", required=True, help="path to source file (e.g. IRA CSV)")
+    ing.add_argument("--format", choices=["ira"], default="ira")
+    ing.add_argument("--out", default="data")
+    ing.add_argument("--limit", type=int, default=None, help="cap rows (for sampling large files)")
+    ing.set_defaults(func=cmd_ingest)
 
     f = sub.add_parser("fixture", help="generate synthetic world + ground truth")
     f.add_argument("--out", default="data")

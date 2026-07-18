@@ -78,6 +78,23 @@ To run against your own data, point `--snapshot` at any Parquet file matching
 `EVENT_SCHEMA` (see `phantomatics/schema.py`). A vendor adapter is a schema
 translation and nothing above it changes.
 
+### Real data
+
+An adapter for the public IRA / FiveThirtyEight dataset is included:
+
+```bash
+phantomatics ingest --input IRAhandle_tweets_1.csv --format ira --out data --limit 40000
+phantomatics detect --snapshot data/events.parquet --out reports
+```
+
+`ingest` prints a **channel-availability report**: real dumps are lossy (no
+perceptual hashes, retweet structure stripped, URLs shortened), so several
+channels go dark and recovery must be read with that in mind. Confronting this
+dataset is what added the `content_hashtag` channel — hashtags survive export when
+retweet structure does not — and taught the project that a single attributed actor
+is *multi-narrative*, so clean recovery means splitting it into sub-operations, not
+recovering one monolith. See [`docs/SPRINT6_REAL_DATA.md`](docs/SPRINT6_REAL_DATA.md).
+
 ## How it works (one paragraph)
 
 Every channel is expressed as a sparse **account × token** incidence matrix `B`
@@ -117,6 +134,7 @@ domain rotation is cheap. That reversal is why `shared_source` is weighted highe
 ```
 phantomatics/        the package
   schema.py          normalized event schema (the adapter boundary)
+  adapters/          real-data adapters (IRA / FiveThirtyEight)
   fixture.py         three synthetic worlds + ground truth
   channels.py        legacy pairwise channels (kept as a regression oracle)
   bipartite.py       sparse account×token core (the efficient engine)
