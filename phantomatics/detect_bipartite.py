@@ -20,7 +20,7 @@ import scipy.sparse as sp
 
 from .bipartite import Bipartite, build_bipartite
 from .channels import CHANNELS
-from .scoring import CHANNEL_WEIGHTS, MASS_KNEE, score_cluster
+from .scoring import CHANNEL_WEIGHTS, MASS_KNEE, resolve_profile, score_cluster
 
 
 @dataclass
@@ -55,7 +55,9 @@ def detect_clusters_bipartite(
     min_edge_weight: float = 0.15,
     min_cluster_size: int = 3,
     seed: int = 1,
+    profile: str = "full_api",
 ) -> tuple[list[Cluster], ig.Graph, dict[str, Bipartite]]:
+    channel_weights, mass_knee = resolve_profile(profile)
     # 1. per-channel bipartite + normalized projection
     bips: dict[str, Bipartite] = {}
     projections: dict[str, sp.csr_matrix] = {}
@@ -85,7 +87,7 @@ def detect_clusters_bipartite(
             (A.data, (remap[A.row], remap[A.col])), shape=(n, n)
         )
         reindexed[ch] = R
-        fused = fused + CHANNEL_WEIGHTS[ch] * R
+        fused = fused + channel_weights[ch] * R
 
     fused = sp.triu(fused, k=1).tocsr()  # undirected, upper triangle
     if fused.nnz == 0:
@@ -141,7 +143,8 @@ def detect_clusters_bipartite(
         # Same scorer as the pairwise engine - see scoring.py. Sharing it is what
         # makes engine equivalence a property of the code rather than a coincidence
         # maintained by hand in two places.
-        sc = score_cluster(strength, coverage, internal_edges, channels=CHANNELS)
+        sc = score_cluster(strength, coverage, internal_edges, channels=CHANNELS,
+                           weights=channel_weights, knee=mass_knee)
         score, density, corroboration, mass = sc.score, sc.density, sc.corroboration, sc.mass
 
         # which tokens hold this cluster together (structure the flat graph lost)

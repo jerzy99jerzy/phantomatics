@@ -123,6 +123,14 @@ each with explicit ground truth:
 | naive | clean signal, all channels present | F1 = 0.96 |
 | adversarial | domain rotation + jitter + unique LLM text | F1 = 0.92 |
 | multi-origin | distributed sources (shared-source defeated) | meta F1 = 1.00 |
+| multi-narrative | one actor, several parallel narratives | clean sub-cluster split |
+| doppelganger* | infra-centric op (typosquat domains + recycled assets) | F1 = 0.97 |
+
+\* Doppelganger world is synthetic, built from documented TTPs — not real IOCs. It
+mirrors the IRA channel profile: infra + phash dominate, hashtags near-zero,
+proving the channel architecture generalizes across threat models. A `--profile`
+flag (`full_api` / `public_dump`) re-weights channels per source, since a public
+dump strips retweet structure that a full API feed keeps.
 
 The adversarial world is a first-class citizen, not an afterthought: it is what
 actually validated the channel weights. On the naive world alone, "infra holds

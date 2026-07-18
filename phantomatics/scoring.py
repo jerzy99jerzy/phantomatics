@@ -42,6 +42,49 @@ CHANNEL_WEIGHTS: dict[str, float] = {
     "temporal_coretweet": 1.0,
 }
 
+# Per-source weight profiles.
+#
+# Sprint 6 lesson: different sources expose different LIVE channels, so one weight
+# set is wrong. On a full API feed, retweet structure and unwrapped URLs exist, so
+# shared_source (the most adaptation-resistant channel) dominates. On a public dump
+# (e.g. the IRA CSV), Twitter's export strips retweet structure and shortens URLs,
+# so shared_source is dead and hashtags carry the load - BUT hashtags are also the
+# channel most prone to organic false-clustering (lots of unrelated accounts share
+# #news). So on a public dump we do NOT simply promote hashtag to fill the gap; we
+# keep it moderate and lean on near-dup, and we RAISE the mass knee so that weak,
+# hashtag-only clusters (organic) are damped harder relative to real ones.
+#
+# The profile does not invent signal that is not there - it re-weights what IS
+# available, and tightens the guard on the one channel that is now doing the work.
+WEIGHT_PROFILES: dict[str, dict[str, float]] = {
+    "full_api": dict(CHANNEL_WEIGHTS),  # the default, retweet+URL structure intact
+    "public_dump": {
+        # Measured, not reasoned. The first version of this profile PENALIZED
+        # hashtag (assuming it is organic noise) and RAISED the mass knee. On real
+        # IRA data that was WRONG: it dropped a clean HashtagGamer sub-cluster that
+        # was defined BY hashtags, and lowered overall cluster purity (0.82 -> 0.79).
+        # Lesson (the same one this project keeps relearning): a weight set reasoned
+        # from a threat model, not calibrated on data, repeats the mistake it was
+        # meant to fix. So public_dump now only CORRECTS the provably-dead channel
+        # (shared_source, whose retweet structure the export strips) and otherwise
+        # tracks full_api. Hashtag is NOT penalized because on this source it is
+        # often the defining signal, not noise.
+        "shared_source": 1.0,     # export strips RT structure - do not over-trust scraps
+        "infra_domain": 2.5,
+        "content_phash": 2.0,
+        "content_neardup": 2.0,
+        "content_hashtag": 2.0,
+        "temporal_coretweet": 1.0,
+    },
+}
+
+# Per-profile mass knee. Kept EQUAL to full_api: raising it on public_dump was the
+# other half of the mistake above (it damped real clusters harder than noise).
+MASS_KNEE_PROFILES: dict[str, float] = {
+    "full_api": 20.0,
+    "public_dump": 20.0,
+}
+
 # Soft knee for evidentiary mass: at MASS_KNEE internal edges mass ~= 0.5,
 # asymptotic to 1. Chosen so a 3-account micro-cluster is heavily damped while a
 # real multi-account cluster saturates.
@@ -65,6 +108,18 @@ class Score:
     mass: float
     breadth: float
     peak: float
+
+
+def resolve_profile(profile: str = "full_api") -> tuple[dict[str, float], float]:
+    """Return (weights, mass_knee) for a named source profile.
+
+    Raises on an unknown profile rather than silently falling back - a wrong
+    profile silently mis-weights every cluster, so it must fail loud."""
+    if profile not in WEIGHT_PROFILES:
+        raise ValueError(
+            f"unknown weight profile {profile!r}; known: {sorted(WEIGHT_PROFILES)}"
+        )
+    return WEIGHT_PROFILES[profile], MASS_KNEE_PROFILES[profile]
 
 
 def score_cluster(

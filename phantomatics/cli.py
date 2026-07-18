@@ -60,6 +60,14 @@ def cmd_fixture(args):
         mp, mt = fixture.write_multi_origin(args.out, seed=7)
         print(f"multi-origin:    {mp}")
         print(f"ground truth:    {mt}")
+    if getattr(args, "multi_narrative", False):
+        mp, mt = fixture.write_multi_narrative(args.out, seed=13)
+        print(f"multi-narrative: {mp}")
+        print(f"ground truth:    {mt}")
+    if getattr(args, "doppelganger", False):
+        dp, dt = fixture.write_doppelganger(args.out, seed=23)
+        print(f"doppelganger:    {dp}")
+        print(f"ground truth:    {dt}")
 
 
 def cmd_meta(args):
@@ -123,8 +131,14 @@ def cmd_detect(args):
         clusters, graph, _bips = detect_bipartite.detect_clusters_bipartite(
             con, coretweet_window_s=args.window,
             min_edge_weight=args.min_edge, min_cluster_size=args.min_size,
+            profile=args.profile,
         )
     else:
+        if args.profile != "full_api":
+            raise SystemExit(
+                "the pairwise engine (legacy oracle) does not support weight profiles; "
+                "use --engine bipartite with --profile, or drop --profile"
+            )
         clusters, graph = detect.detect_clusters(
             edges, min_edge_weight=args.min_edge, min_cluster_size=args.min_size,
         )
@@ -134,6 +148,7 @@ def cmd_detect(args):
         "snapshot": args.snapshot,
         "params": {
             "engine": args.engine,
+            "profile": args.profile,
             "coretweet_window_s": args.window,
             "min_edge_weight": args.min_edge,
             "min_cluster_size": args.min_size,
@@ -234,6 +249,10 @@ def main():
                    help="adaptation-hardened cluster: domain rotation + jitter + unique text")
     f.add_argument("--multi-origin", action="store_true",
                    help="source-distribution world: shared_source defeated, coordination at origin level")
+    f.add_argument("--multi-narrative", action="store_true",
+                   help="one actor, several parallel narratives (tests sub-cluster splitting)")
+    f.add_argument("--doppelganger", action="store_true",
+                   help="infra-centric operation, synthetic from documented Doppelganger TTPs")
     f.set_defaults(func=cmd_fixture)
 
     d = sub.add_parser("detect", help="run coordination detection on a Parquet snapshot")
@@ -243,6 +262,8 @@ def main():
     d.add_argument("--window", type=int, default=60)
     d.add_argument("--min-edge", type=float, default=0.15)
     d.add_argument("--min-size", type=int, default=3)
+    d.add_argument("--profile", choices=["full_api", "public_dump"], default="full_api",
+                   help="source weight profile: full_api (RT+URLs intact) or public_dump (RT structure stripped)")
     d.add_argument("--engine", choices=["pairwise", "bipartite"], default="bipartite",
                    help="pairwise = original O(k^2); bipartite = sparse projection (default, efficient)")
     d.set_defaults(func=cmd_detect)

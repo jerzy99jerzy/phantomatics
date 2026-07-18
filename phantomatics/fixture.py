@@ -378,6 +378,248 @@ def write_multi_origin(out_dir: str, seed: int = 7) -> tuple[str, str]:
     return str(parquet_path), str(truth_path)
 
 
+def build_multi_narrative_world(seed: int = 13, anchor: datetime | None = None,
+                                n_narratives: int = 3, amps_per_narrative: int = 8):
+    """One attributed actor running SEVERAL parallel narratives at once.
+
+    The Sprint 6 lesson from real IRA data: a single operation is NOT one coherent
+    cluster. IRA ran LeftTroll / RightTroll / NonEnglish / HashtagGamer sub-ops
+    pushing DIFFERENT (often opposing) narratives into DIFFERENT bubbles. Correct
+    detector behaviour is to SPLIT the actor into coherent sub-clusters, not to
+    recover one monolith - so a fixture that assumes one narrative measures the
+    wrong thing.
+
+    Here: n_narratives distinct narrative bubbles under one operator. Each bubble
+    has its own amplifier pod and its own hashtags/domains. The pods are linked to
+    the SAME operator only through weak shared operational infrastructure (a small
+    number of shared domains across bubbles - the operator's back-end), mirroring
+    how sub-ops share infra but not narrative.
+
+    Ground truth records BOTH: the per-narrative sub-clusters (what the detector
+    should recover) and the full actor set (what attribution, done separately by a
+    human, would join). This lets us measure the RIGHT metric: intra-cluster
+    coherence per narrative, not recall against the monolith.
+    """
+    r = _rng(seed)
+    if anchor is None:
+        anchor = datetime.now(timezone.utc) - timedelta(days=2)
+
+    # each narrative gets its own frame, hashtag set, and front domain
+    narrative_frames = [
+        ("Rzad ukrywa koszty, oficjalne liczby to fikcja", ["oszustwo", "prawda", "budzet"]),
+        ("Sankcje uderzaja w zwyklych ludzi nie w elity", ["sankcje", "ludzie", "elity"]),
+        ("Eskalacja na wschodzie to gra interesow", ["pokoj", "wschod", "interesy"]),
+        ("Media milcza o protestach, narracja nie pasuje", ["media", "protest", "cenzura"]),
+        ("Reforma zdrowia to ukryta prywatyzacja", ["zdrowie", "reforma", "prywatyzacja"]),
+    ][:n_narratives]
+
+    # shared operator back-end: a couple of domains reused across ALL bubbles
+    operator_infra = ["operator-cdn-x7.net", "shared-track-9q.info"]
+
+    rows, pid = [], 0
+    def new_id():
+        nonlocal pid; pid += 1; return f"mn{pid:05d}"
+
+    sub_clusters = {}   # narrative index -> list of account ids
+    all_actor_accounts = []
+
+    for ni, (frame, tags) in enumerate(narrative_frames):
+        front_domain = f"portal-narr{ni}.info"
+        seeder = f"acct_seed_n{ni}"
+        pod = [f"acct_amp_n{ni}_{a:02d}" for a in range(amps_per_narrative)]
+        members = [seeder] + pod
+        sub_clusters[f"narrative_{ni}"] = sorted(members)
+        all_actor_accounts += members
+
+        window = anchor + timedelta(hours=5 * ni)
+        seed_post = new_id()
+        # seeder posts the narrative with front domain + narrative hashtags + operator infra
+        rows.append(dict(
+            post_id=seed_post, author_id=seeder, author_handle=seeder,
+            created_at=window + timedelta(minutes=r.randint(0, 20)),
+            text=frame + " " + " ".join("#" + t for t in tags),
+            is_retweet=False, retweeted_post_id=None, retweeted_author_id=None,
+            domains=[front_domain, r.choice(operator_infra)], media_phashes=[f"ph_n{ni}_asset"],
+            lang="pl", source="synthetic",
+        ))
+        # pod co-retweets the seeder in-window + posts paraphrases with same tags/domain
+        for amp in pod:
+            rows.append(dict(
+                post_id=new_id(), author_id=amp, author_handle=amp,
+                created_at=window + timedelta(seconds=r.randint(5, 90)),
+                text="RT @" + seeder + ": " + frame[:60],
+                is_retweet=True, retweeted_post_id=seed_post, retweeted_author_id=seeder,
+                domains=[], media_phashes=[], lang="pl", source="synthetic",
+            ))
+            for _ in range(r.randint(1, 2)):
+                rows.append(dict(
+                    post_id=new_id(), author_id=amp, author_handle=amp,
+                    created_at=window + timedelta(minutes=r.randint(30, 180)),
+                    text=frame + r.choice(PARAPHRASE_SUFFIX) + " " + " ".join("#" + t for t in tags),
+                    is_retweet=False, retweeted_post_id=None, retweeted_author_id=None,
+                    domains=[front_domain], media_phashes=[f"ph_n{ni}_asset"],
+                    lang="pl", source="synthetic",
+                ))
+
+    # organic noise: unrelated accounts, unique text, popular domains, own hashtags
+    organic_tags = ["rower", "pogoda", "chleb", "liga", "film", "remont"]
+    for k in range(30):
+        acct = f"acct_org_{k:02d}"
+        for _ in range(r.randint(1, 3)):
+            rows.append(dict(
+                post_id=new_id(), author_id=acct, author_handle=acct,
+                created_at=anchor + timedelta(minutes=r.randint(0, 60 * 40)),
+                text=r.choice(ORGANIC_TEXTS) + f" #{r.choice(organic_tags)} ({r.randint(100,999)})",
+                is_retweet=False, retweeted_post_id=None, retweeted_author_id=None,
+                domains=[r.choice(ORGANIC_DOMAINS)] if r.random() < 0.5 else [],
+                media_phashes=[], lang="pl", source="synthetic",
+            ))
+
+    ground_truth = {
+        "sub_clusters": sub_clusters,                         # what detection should recover
+        "full_actor": sorted(set(all_actor_accounts)),        # what attribution would join (human)
+        "n_narratives": n_narratives,
+        "operator_infra": operator_infra,
+        "note": "single actor, multiple narratives; correct behaviour is splitting "
+                "into per-narrative sub-clusters, not one monolith",
+    }
+    return rows, ground_truth
+
+
+def build_doppelganger_world(seed: int = 23, anchor: datetime | None = None):
+    """Doppelganger-style operation - a DIFFERENT threat model than IRA.
+
+    IMPORTANT PROVENANCE: this is a SYNTHETIC fixture built from PUBLICLY
+    DOCUMENTED Doppelganger TTPs (EU DisinfoLab / Qurium / DFRLab reporting), NOT
+    from real indicators of compromise. No real domains or accounts. It exists to
+    test whether the detector's channel profile shifts correctly for an
+    infra-centric operation, not to ship a threat feed.
+
+    How Doppelganger differs from IRA (and why it stresses different channels):
+      - INFRA-CENTRIC: the signature is typosquatted "news" domains cloning real
+        outlets (bild-news.info vs bild.de) and shared hosting/tracking back-ends,
+        NOT hashtag campaigns. So infra_domain should be the DOMINANT live channel
+        here, where on the IRA dump it was near-dead.
+      - ASSET RECYCLING: the same article images/memes are reused across the fake
+        outlets -> content_phash is alive here (it was absent in the IRA dump).
+      - LOW hashtag use: these are fake-news-site amplifiers, not hashtag gamers.
+      - Amplifier accounts share the typosquat domains + recycled assets; the
+        narrative is laundered from fake outlet -> amplifiers -> bridge.
+
+    So the SAME detector, on this world, should light up infra_domain + phash and
+    barely use hashtag - the mirror image of the IRA availability profile. That
+    contrast is the point of the fixture.
+    """
+    r = _rng(seed)
+    if anchor is None:
+        anchor = datetime.now(timezone.utc) - timedelta(days=2)
+
+    # typosquat "news" domains cloning real outlets (all fake, synthetic)
+    typosquats = [
+        "bild-news.info", "leparisien-actu.net", "spiegel-online.info",
+        "rzeczpospolita-pl.info", "reuters-europe.net",
+    ]
+    recycled_assets = [f"ph_doppel_article_{i}" for i in range(4)]
+    frame = "Ekskluzywne: wyciek dokumentow ujawnia kulisy decyzji"
+
+    rows, pid = [], 0
+    def new_id():
+        nonlocal pid; pid += 1; return f"dg{pid:05d}"
+
+    fake_outlet = "acct_fakeoutlet"
+    amplifiers = [f"acct_dg_amp_{i:02d}" for i in range(14)]
+    bridge = "acct_dg_bridge"
+
+    # fake outlet publishes articles across its typosquat domains, recycling assets
+    outlet_posts = []
+    for k in range(5):
+        ts = anchor + timedelta(hours=2 * k, minutes=r.randint(0, 30))
+        dom = typosquats[k % len(typosquats)]
+        asset = recycled_assets[k % len(recycled_assets)]
+        opid = new_id()
+        rows.append(dict(
+            post_id=opid, author_id=fake_outlet, author_handle=fake_outlet,
+            created_at=ts, text=f"{frame} - czesc {k+1}",
+            is_retweet=False, retweeted_post_id=None, retweeted_author_id=None,
+            domains=[dom], media_phashes=[asset], lang="pl", source="synthetic",
+        ))
+        outlet_posts.append((opid, ts, dom, asset, k))
+
+    # amplifiers: share the SAME typosquat domains + recycled assets (infra+phash),
+    # minimal hashtags, loose timing (not tight co-retweet)
+    for amp in amplifiers:
+        for _ in range(r.randint(2, 3)):
+            _, ts, dom, asset, k = r.choice(outlet_posts)
+            rows.append(dict(
+                post_id=new_id(), author_id=amp, author_handle=amp,
+                created_at=ts + timedelta(minutes=r.randint(20, 300)),
+                text=f"{frame} - warto zobaczyc",   # near-identical, no hashtags
+                is_retweet=False, retweeted_post_id=None, retweeted_author_id=None,
+                domains=[dom], media_phashes=[asset], lang="pl", source="synthetic",
+            ))
+
+    # bridge: carries one outlet post into external reach
+    bpid = new_id()
+    rows.append(dict(
+        post_id=bpid, author_id=bridge, author_handle=bridge,
+        created_at=anchor + timedelta(hours=6),
+        text=f"{frame} - podaje dalej", is_retweet=True,
+        retweeted_post_id=outlet_posts[0][0], retweeted_author_id=fake_outlet,
+        domains=[typosquats[0]], media_phashes=[], lang="pl", source="synthetic",
+    ))
+
+    # organic noise
+    for k in range(25):
+        acct = f"acct_org_{k:02d}"
+        for _ in range(r.randint(1, 2)):
+            rows.append(dict(
+                post_id=new_id(), author_id=acct, author_handle=acct,
+                created_at=anchor + timedelta(minutes=r.randint(0, 60 * 30)),
+                text=r.choice(ORGANIC_TEXTS) + f" ({r.randint(100,999)})",
+                is_retweet=False, retweeted_post_id=None, retweeted_author_id=None,
+                domains=[r.choice(ORGANIC_DOMAINS)] if r.random() < 0.5 else [],
+                media_phashes=[], lang="pl", source="synthetic",
+            ))
+
+    ground_truth = {
+        "cluster_accounts": sorted([fake_outlet] + amplifiers),
+        "fake_outlet": fake_outlet,
+        "bridge": bridge,
+        "typosquat_domains": typosquats,
+        "expected_dominant_channels": ["infra_domain", "content_phash"],
+        "provenance": "SYNTHETIC from documented Doppelganger TTPs, not real IOCs",
+    }
+    return rows, ground_truth
+
+
+def write_doppelganger(out_dir: str, seed: int = 23) -> tuple[str, str]:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    rows, truth = build_doppelganger_world(seed=seed)
+    table = pa.Table.from_pylist(rows, schema=EVENT_SCHEMA)
+    parquet_path = out / "events_doppel.parquet"
+    tmp = parquet_path.with_suffix(".parquet.tmp")
+    pq.write_table(table, tmp); tmp.replace(parquet_path)
+    truth_path = out / "ground_truth_doppel.json"
+    tmp_t = truth_path.with_suffix(".json.tmp")
+    tmp_t.write_text(json.dumps(truth, indent=2)); tmp_t.replace(truth_path)
+    return str(parquet_path), str(truth_path)
+
+
+def write_multi_narrative(out_dir: str, seed: int = 13) -> tuple[str, str]:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    rows, truth = build_multi_narrative_world(seed=seed)
+    table = pa.Table.from_pylist(rows, schema=EVENT_SCHEMA)
+    parquet_path = out / "events_multinarr.parquet"
+    tmp = parquet_path.with_suffix(".parquet.tmp")
+    pq.write_table(table, tmp); tmp.replace(parquet_path)
+    truth_path = out / "ground_truth_multinarr.json"
+    tmp_t = truth_path.with_suffix(".json.tmp")
+    tmp_t.write_text(json.dumps(truth, indent=2)); tmp_t.replace(truth_path)
+    return str(parquet_path), str(truth_path)
+
+
 def write_fixture(out_dir: str, seed: int = 42, adversarial: bool = False) -> tuple[str, str]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
