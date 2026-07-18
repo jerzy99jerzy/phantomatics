@@ -12,7 +12,12 @@ set -euo pipefail
 GH_EMAIL="${GH_EMAIL:-}"        # opcjonalnie: GH_EMAIL=... dla tozsamosci commitow
 
 echo ">> podmieniam placeholdery HBCC -> ${GH_USER}"
-sed -i "s|github.com/HBCC|github.com/${GH_USER}|g" README.md pyproject.toml
+# macOS/BSD sed wymaga argumentu do -i; GNU sed nie. Wykryj wariant.
+if sed --version >/dev/null 2>&1; then
+  sed -i "s|github.com/HBCC|github.com/${GH_USER}|g" README.md pyproject.toml       # GNU
+else
+  sed -i '' "s|github.com/HBCC|github.com/${GH_USER}|g" README.md pyproject.toml     # BSD/macOS
+fi
 
 if [ -n "${GH_EMAIL}" ]; then
   git config user.name "${GH_USER}"
