@@ -35,8 +35,8 @@ dependencies = [
 dev = ["pytest>=7.0"]
 
 [project.urls]
-Homepage = "https://github.com/HBCC/phantomatics"
-Documentation = "https://github.com/HBCC/phantomatics/tree/main/docs"
+Homepage = "https://github.com/jerzy99jerzy/phantomatics"
+Documentation = "https://github.com/jerzy99jerzy/phantomatics/tree/main/docs"
 
 [project.scripts]
 phantomatics = "phantomatics.cli:main"

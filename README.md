@@ -7,7 +7,7 @@ is behind them**, and tests itself against an adversary that adapts.
 > Name after Stanisław Lem's *Summa Technologiae* — *fantomatyka*: engineered
 > realities indistinguishable from the real thing.
 
-[![CI](https://github.com/HBCC/phantomatics/actions/workflows/ci.yml/badge.svg)](https://github.com/HBCC/phantomatics/actions/workflows/ci.yml)
+[![CI](https://github.com/jerzy99jerzy/phantomatics/actions/workflows/ci.yml/badge.svg)](https://github.com/jerzy99jerzy/phantomatics/actions/workflows/ci.yml)
 
 ---
 
@@ -50,7 +50,7 @@ threat intelligence, and platform-integrity work.
 ## Install
 
 ```bash
-git clone https://github.com/HBCC/phantomatics
+git clone https://github.com/jerzy99jerzy/phantomatics
 cd phantomatics
 pip install -e ".[dev]"
 ```
