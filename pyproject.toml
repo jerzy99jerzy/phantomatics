@@ -17,6 +17,7 @@ keywords = [
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
     "Topic :: Security",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
