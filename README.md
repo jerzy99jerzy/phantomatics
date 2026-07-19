@@ -111,7 +111,8 @@ narrative across many sources to defeat the shared-source signal, the same
 projection one level up (**origin × narrative**) recovers the coordination, because
 the narrative is the payload and cannot be rotated.
 
-Full detail: [`docs/MECHANISMS.md`](docs/MECHANISMS.md).
+Full detail: [`docs/MECHANISMS_EN.md`](docs/MECHANISMS_EN.md) (English), or
+[`docs/MECHANISMS.md`](docs/MECHANISMS.md) (Polish, primary).
 
 ## Adversary-adaptation testing
 
@@ -156,7 +157,7 @@ phantomatics/        the package
   cli.py             fixture / detect / meta commands
 tests/               end-to-end smoke tests (run through the CLI)
 tools/               sweep_roles.py (threshold calibration)
-docs/                design notes and analysis (Polish)
+docs/                design notes and analysis (Polish; MECHANISMS_EN.md in English)
 ```
 
 ## Status and limitations
@@ -169,7 +170,8 @@ offline validation is the next step and will likely break something — that is 
 point of doing it.
 
 Design notes, code review, and the engine-equivalence analysis are in
-[`docs/`](docs/) (Polish).
+[`docs/`](docs/) (Polish; the mechanisms note is also available in English as
+`MECHANISMS_EN.md`).
 
 ## License
 
