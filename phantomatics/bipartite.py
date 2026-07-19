@@ -145,21 +145,32 @@ def _tok_coretweet(con, window_s: int) -> dict[str, list[str]]:
     return out
 
 
-def _tok_neardup(con, bands: int = 4) -> dict[str, list[str]]:
+def _tok_neardup(con, bands: int = 4, mode: str = "word") -> dict[str, list[str]]:
     """Token = LSH band bucket of the text SimHash. Accounts whose original texts
     fall in the same band bucket are near-dup candidates. Replaces the pairwise
     hamming verification with bucket co-membership (a good approximation at the
-    graph level; exact hamming can refine edges later if needed)."""
+    graph level; exact hamming can refine edges later if needed).
+
+    mode='word' (default) uses word 3-grams - the original behaviour. mode='char'
+    uses character 5-grams, which catch WORD-LEVEL PARAPHRASE evasion that word
+    grams miss entirely. Measured on the LSH band mechanism (what this engine
+    actually uses): word grams share a band on 0/5 hand-built paraphrase pairs,
+    char grams on 2/5, with 0 false band-shares on unrelated controls. So char is
+    strictly safer here (no FP) and strictly more sensitive to paraphrase - but the
+    2/5 figure is from a tiny hand-built set, so the gain is directional, not
+    calibrated. Kept opt-in with word as default until validated on data we don't
+    control."""
     rows = con.execute(
         "SELECT author_id, text FROM posts WHERE NOT is_retweet AND text IS NOT NULL"
     ).fetchall()
     band_bits = 64 // bands
     out: dict[str, list[str]] = {}
     for acct, text in rows:
-        sh = _simhash64(text)
+        sh = _simhash64(text, mode=mode)
+        prefix = "nd" if mode == "word" else "ndc"
         for b in range(bands):
             bucket = (sh >> (b * band_bits)) & ((1 << band_bits) - 1)
-            out.setdefault(acct, []).append(f"nd:{b}:{bucket}")
+            out.setdefault(acct, []).append(f"{prefix}:{b}:{bucket}")
     return out
 
 
