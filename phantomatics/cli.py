@@ -17,7 +17,9 @@ from pathlib import Path
 
 import duckdb
 
-from . import channels, detect, detect_bipartite, evaluate, fixture, meta, roles
+from . import detect_bipartite, evaluate, fixture, meta, roles
+from . import scoring
+from .scoring import CHANNELS
 
 
 def cmd_ingest(args):
@@ -124,35 +126,25 @@ def cmd_detect(args):
         "SELECT count(*), count(DISTINCT author_id) FROM posts"
     ).fetchone()
 
-    edges = channels.extract_all(con, coretweet_window_s=args.window)
-    per_channel_counts = {c: sum(1 for e in edges if e.channel == c) for c in channels.CHANNELS}
-
-    if args.engine == "bipartite":
-        clusters, graph, _bips = detect_bipartite.detect_clusters_bipartite(
-            con, coretweet_window_s=args.window,
-            min_edge_weight=args.min_edge, min_cluster_size=args.min_size,
-            profile=args.profile,
-        )
-    else:
-        if args.profile != "full_api":
-            raise SystemExit(
-                "the pairwise engine (legacy oracle) does not support weight profiles; "
-                "use --engine bipartite with --profile, or drop --profile"
-            )
-        clusters, graph = detect.detect_clusters(
-            edges, min_edge_weight=args.min_edge, min_cluster_size=args.min_size,
-        )
+    clusters, graph, bips = detect_bipartite.detect_clusters_bipartite(
+        con, coretweet_window_s=args.window,
+        min_edge_weight=args.min_edge, min_cluster_size=args.min_size,
+        profile=args.profile,
+    )
+    # channel signal counts straight from the bipartite matrices (no separate
+    # pairwise pass): nnz of each channel's incidence is its raw signal volume.
+    per_channel_counts = {c: int(bips[c].B.nnz) if c in bips else 0 for c in CHANNELS}
 
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "snapshot": args.snapshot,
         "params": {
-            "engine": args.engine,
             "profile": args.profile,
+            "engine": "bipartite",
             "coretweet_window_s": args.window,
             "min_edge_weight": args.min_edge,
             "min_cluster_size": args.min_size,
-            "channel_weights": detect.CHANNEL_WEIGHTS,
+            "channel_weights": scoring.WEIGHT_PROFILES[args.profile],
         },
         "input": {"posts": n_posts, "authors": n_authors},           # measured
         "edges_per_channel": per_channel_counts,                     # measured
@@ -264,8 +256,6 @@ def main():
     d.add_argument("--min-size", type=int, default=3)
     d.add_argument("--profile", choices=["full_api", "public_dump"], default="full_api",
                    help="source weight profile: full_api (RT+URLs intact) or public_dump (RT structure stripped)")
-    d.add_argument("--engine", choices=["pairwise", "bipartite"], default="bipartite",
-                   help="pairwise = original O(k^2); bipartite = sparse projection (default, efficient)")
     d.set_defaults(func=cmd_detect)
 
     mt = sub.add_parser("meta", help="origin-level meta-cluster detection (Sprint 4)")

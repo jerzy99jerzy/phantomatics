@@ -140,28 +140,10 @@ def shared_token_edges(
 
 # ----------------------------------------------------------------- content ---
 
-_WORD_RE = re.compile(r"\w+", re.UNICODE)
-
-
-def _simhash64(text: str) -> int:
-    tokens = _WORD_RE.findall(text.lower())
-    if not tokens:
-        return 0
-    grams = [" ".join(tokens[i : i + 3]) for i in range(max(1, len(tokens) - 2))]
-    acc = [0] * 64
-    for g in grams:
-        h = int.from_bytes(hashlib.blake2b(g.encode(), digest_size=8).digest(), "big")
-        for bit in range(64):
-            acc[bit] += 1 if (h >> bit) & 1 else -1
-    out = 0
-    for bit in range(64):
-        if acc[bit] > 0:
-            out |= 1 << bit
-    return out
-
-
-def _hamming(a: int, b: int) -> int:
-    return (a ^ b).bit_count()
+# SimHash / Hamming moved to text.py (Debt-1). Aliased here for the pairwise
+# oracle's internal use; new code should import from phantomatics.text.
+from .text import hamming as _hamming
+from .text import simhash64 as _simhash64
 
 
 def neardup_edges(
@@ -208,14 +190,9 @@ def neardup_edges(
 
 # ------------------------------------------------------------------ runner ---
 
-CHANNELS = (
-    "infra_domain",
-    "content_phash",
-    "content_neardup",
-    "content_hashtag",
-    "temporal_coretweet",
-    "shared_source",
-)
+# CHANNELS is now derived from CHANNEL_WEIGHTS in scoring.py (single source of
+# truth). Re-exported here so existing imports keep working.
+from .scoring import CHANNELS
 
 
 def _token_map_to_edges(acct_tokens: dict, channel: str) -> list["Edge"]:

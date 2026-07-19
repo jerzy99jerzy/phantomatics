@@ -19,7 +19,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from .bipartite import Bipartite, build_bipartite
-from .channels import CHANNELS
+from .scoring import CHANNELS
 from .scoring import CHANNEL_WEIGHTS, MASS_KNEE, resolve_profile, score_cluster
 
 

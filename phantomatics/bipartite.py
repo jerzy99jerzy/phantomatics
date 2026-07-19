@@ -39,7 +39,7 @@ import numpy as np
 import scipy.sparse as sp
 
 # reuse the SimHash from channels for the neardup tokenization
-from .channels import _simhash64
+from .text import simhash64 as _simhash64
 
 
 @dataclass

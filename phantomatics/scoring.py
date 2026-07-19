@@ -90,6 +90,11 @@ MASS_KNEE_PROFILES: dict[str, float] = {
 # real multi-account cluster saturates.
 MASS_KNEE: float = 20.0
 
+# The canonical channel list IS the set of weighted channels - deriving it from
+# CHANNEL_WEIGHTS makes "a channel without a weight" structurally impossible
+# rather than something a test has to catch after the fact.
+CHANNELS: tuple[str, ...] = tuple(CHANNEL_WEIGHTS)
+
 # Meta-layer (origin-level) uses a smaller knee: coordinated origin SETS are
 # inherently small (5-10 sources), so a knee of 20 would damp every legitimate
 # meta-cluster to near-zero. Explicit and named, rather than a magic 5.0 buried

@@ -64,45 +64,50 @@ def _report(out_dir: Path, name="detection_report.json"):
 
 # ------------------------------------------------- every command must RUN ---
 
-@pytest.mark.parametrize("engine", ["bipartite", "pairwise"])
-def test_detect_runs_both_engines(worlds, tmp_path, engine):
-    """Both engines must be reachable and produce a well-formed report."""
+def test_detect_runs(worlds, tmp_path):
+    """Detect must run and produce a well-formed report. There is now ONE engine
+    (bipartite); pairwise survives only as a test oracle, not a CLI option."""
     snap, truth = worlds["naive"]
-    out = tmp_path / f"r_{engine}"
-    r = cli("detect", "--snapshot", str(snap), "--truth", str(truth),
-            "--out", str(out), "--engine", engine)
-    assert r.returncode == 0, f"detect --engine {engine} failed:\n{r.stderr}"
+    out = tmp_path / "r"
+    r = cli("detect", "--snapshot", str(snap), "--truth", str(truth), "--out", str(out))
+    assert r.returncode == 0, f"detect failed:\n{r.stderr}"
     rep = _report(out)
-    assert rep["params"]["engine"] == engine
+    assert rep["params"]["engine"] == "bipartite"
     assert rep["clusters"], "no clusters produced"
 
 
-def test_engine_flag_actually_routes(worlds, tmp_path):
-    """BUG-2 regression, done properly.
+def test_engines_agree_as_a_library_oracle(worlds):
+    """Debt-1 resolution: the pairwise engine is retained ONLY as a correctness
+    oracle for the bipartite engine, called directly as a library - it is no
+    longer a user-facing --engine choice. The DECISION-RELEVANT output (the
+    top-ranked cluster) must match between the two, proving bipartite is correct.
+    Bit-identity of noise-cluster periphery is explicitly NOT required."""
+    import duckdb
 
-    The first version of this test asserted params.engine == requested engine -
-    but that field is echoed from argparse regardless of which code path ran.
-    Mutation testing proved it: disabling the engine branch entirely left the
-    suite green. A test that checks an argument echo tests nothing.
+    from phantomatics import channels, detect, detect_bipartite
 
-    Real invariant: the flag must CHANGE BEHAVIOUR. The two engines legitimately
-    differ in internals (bipartite's near-dup is a bucket approximation, so
-    density differs) while agreeing on decisions. So: identical output across
-    engines proves the flag is dead."""
-    snap, truth = worlds["naive"]
-    internals = {}
-    for engine in ("bipartite", "pairwise"):
-        out = tmp_path / f"route_{engine}"
-        r = cli("detect", "--snapshot", str(snap), "--truth", str(truth),
-                "--out", str(out), "--engine", engine)
-        assert r.returncode == 0, r.stderr
-        top = _report(out)["clusters"][0]
-        internals[engine] = (top["density"], top["score"])
+    snap, truth_path = worlds["naive"]
+    truth = set(json.loads(Path(truth_path).read_text())["cluster_accounts"])
 
-    assert internals["bipartite"] != internals["pairwise"], (
-        "both engines produced identical internals - the --engine flag is not "
-        f"routing to different code paths: {internals}"
+    con = duckdb.connect()
+    con.execute(f"CREATE VIEW posts AS SELECT * FROM read_parquet('{snap}')")
+    pair, _ = detect.detect_clusters(channels.extract_all(con))
+
+    con2 = duckdb.connect()
+    con2.execute(f"CREATE VIEW posts AS SELECT * FROM read_parquet('{snap}')")
+    bip, _, _ = detect_bipartite.detect_clusters_bipartite(con2)
+
+    top_pair = set(pair[0].accounts)
+    top_bip = set(bip[0].accounts)
+    assert top_pair == top_bip, (
+        "top-ranked cluster diverged between oracle and bipartite - bipartite may "
+        f"be wrong. pairwise-only={top_pair - top_bip}, bipartite-only={top_bip - top_pair}"
     )
+    # both must still recover the known positive
+    for label, clusters in (("pairwise", pair), ("bipartite", bip)):
+        best = max(clusters, key=lambda c: len(set(c.accounts) & truth))
+        recall = len(set(best.accounts) & truth) / len(truth)
+        assert recall == 1.0, f"{label} lost the known positive: recall={recall}"
 
 
 def test_meta_command_runs(worlds, tmp_path):
@@ -156,34 +161,6 @@ def test_meta_recovers_distributed_origins(worlds, tmp_path):
     rec = _report(out, "meta_report.json")["recovery_vs_ground_truth"]
     assert rec["recall"] >= 0.8, f"meta-cluster lost coordinated origins: {rec}"
     assert rec["noise_leak"] == 0, "organic origins must not leak into the meta-cluster"
-
-
-# ------------------------------------------------------ engine equivalence ---
-
-def test_engines_agree_on_top_ranked_cluster(worlds, tmp_path):
-    """BUG-3 regression: the DECISION-RELEVANT output (top-ranked cluster) must
-    be engine-independent. Bit-identity of noise clusters is explicitly NOT
-    required - the bipartite near-dup channel is a bucket approximation and
-    diverges on weak-signal periphery. What must hold: same top cluster, same
-    recovery."""
-    snap, truth = worlds["naive"]
-    recs, tops = {}, {}
-    for engine in ("bipartite", "pairwise"):
-        out = tmp_path / f"eq_{engine}"
-        r = cli("detect", "--snapshot", str(snap), "--truth", str(truth),
-                "--out", str(out), "--engine", engine)
-        assert r.returncode == 0, r.stderr
-        rep = _report(out)
-        recs[engine] = rep["recovery_vs_ground_truth"]
-        tops[engine] = set(rep["clusters"][0]["accounts"])  # clusters are score-sorted
-
-    assert tops["bipartite"] == tops["pairwise"], (
-        "top-ranked cluster diverged between engines - decisions would depend on "
-        f"engine choice. bipartite-only={tops['bipartite']-tops['pairwise']}, "
-        f"pairwise-only={tops['pairwise']-tops['bipartite']}"
-    )
-    for k in ("precision", "recall", "f1"):
-        assert recs["bipartite"][k] == recs["pairwise"][k], f"{k} diverged: {recs}"
 
 
 def test_cluster_output_is_score_sorted(worlds, tmp_path):

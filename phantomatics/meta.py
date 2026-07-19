@@ -34,7 +34,7 @@ import scipy.sparse as sp
 
 from .bipartite import _incidence
 from .scoring import META_MASS_KNEE
-from .channels import _simhash64
+from .text import simhash64 as _simhash64
 
 
 @dataclass

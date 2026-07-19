@@ -65,7 +65,7 @@ phantomatics fixture --out data                 # naive world
 phantomatics fixture --out data --adversarial   # adaptation-hardened world
 phantomatics fixture --out data --multi-origin  # source-distribution world
 
-# 2. detect coordination (bipartite engine is default and efficient)
+# 2. detect coordination
 phantomatics detect --snapshot data/events.parquet \
     --truth data/ground_truth.json --out reports
 
@@ -144,10 +144,11 @@ phantomatics/        the package
   schema.py          normalized event schema (the adapter boundary)
   adapters/          real-data adapters (IRA / FiveThirtyEight)
   fixture.py         three synthetic worlds + ground truth
-  channels.py        legacy pairwise channels (kept as a regression oracle)
+  channels.py        pairwise channels (test oracle only, not user-facing)
+  text.py            SimHash / Hamming primitives
   bipartite.py       sparse account×token core (the efficient engine)
-  detect.py          pairwise detection
-  detect_bipartite.py  bipartite detection (default)
+  detect.py          pairwise detection (correctness oracle for the bipartite engine)
+  detect_bipartite.py  bipartite detection (the engine)
   scoring.py         single home for weights + the scoring formula
   roles.py           L3 role assignment from directed retweet flow
   meta.py            origin-level meta-clustering (Sprint 4)

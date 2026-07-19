@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 import igraph as ig
 import leidenalg as la
 
-from .channels import CHANNELS, Edge
+from .channels import Edge
+from .scoring import CHANNELS
 from .scoring import CHANNEL_WEIGHTS, MASS_KNEE, score_cluster
 
 # CHANNEL_WEIGHTS / MASS_KNEE now live in scoring.py (single source of truth).

@@ -8,6 +8,6 @@ Name after Stanislaw Lem's *Summa Technologiae* ("fantomatyka" / phantomatics -
 engineered realities indistinguishable from the real thing).
 """
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 __all__ = ["__version__"]
