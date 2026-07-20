@@ -7,6 +7,7 @@ is evaluated separately, human-in-the-loop, never end-to-end (design rule).
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 
 from .detect import Cluster
 
@@ -25,7 +26,7 @@ class Recovery:
 
 
 def evaluate(clusters: list[Cluster], truth_path: str) -> Recovery:
-    truth = set(json.loads(open(truth_path).read())["cluster_accounts"])
+    truth = set(json.loads(Path(truth_path).read_text())["cluster_accounts"])
     best, best_j = None, -1.0
     for c in clusters:
         s = set(c.accounts)

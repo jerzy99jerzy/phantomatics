@@ -13,9 +13,7 @@ Channels and their epistemic status:
 Weights inside a channel are raw; normalization happens at fusion time.
 """
 
-import hashlib
 import math
-import re
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -142,8 +140,8 @@ def shared_token_edges(
 
 # SimHash / Hamming moved to text.py (Debt-1). Aliased here for the pairwise
 # oracle's internal use; new code should import from phantomatics.text.
-from .text import hamming as _hamming
-from .text import simhash64 as _simhash64
+from .text import hamming as _hamming  # noqa: E402
+from .text import simhash64 as _simhash64  # noqa: E402
 
 
 def neardup_edges(
@@ -192,7 +190,7 @@ def neardup_edges(
 
 # CHANNELS is now derived from CHANNEL_WEIGHTS in scoring.py (single source of
 # truth). Re-exported here so existing imports keep working.
-from .scoring import CHANNELS
+from .scoring import CHANNELS as CHANNELS  # noqa: E402
 
 
 def _token_map_to_edges(acct_tokens: dict, channel: str) -> list["Edge"]:

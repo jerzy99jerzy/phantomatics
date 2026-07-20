@@ -299,7 +299,9 @@ def build_multi_origin_world(seed: int = 7, anchor: datetime | None = None,
     rows = []
     pid = 0
     def new_id():
-        nonlocal pid; pid += 1; return f"m{pid:05d}"
+        nonlocal pid
+        pid += 1
+        return f"m{pid:05d}"
 
     origins = [{"id": f"acct_src_{k:02d}", "handle": f"portal_{k:02d}"} for k in range(n_origins)]
 
@@ -371,10 +373,12 @@ def write_multi_origin(out_dir: str, seed: int = 7) -> tuple[str, str]:
     table = pa.Table.from_pylist(rows, schema=EVENT_SCHEMA)
     parquet_path = out / "events_multi.parquet"
     tmp = parquet_path.with_suffix(".parquet.tmp")
-    pq.write_table(table, tmp); tmp.replace(parquet_path)
+    pq.write_table(table, tmp)
+    tmp.replace(parquet_path)
     truth_path = out / "ground_truth_multi.json"
     tmp_t = truth_path.with_suffix(".json.tmp")
-    tmp_t.write_text(json.dumps(truth, indent=2)); tmp_t.replace(truth_path)
+    tmp_t.write_text(json.dumps(truth, indent=2))
+    tmp_t.replace(truth_path)
     return str(parquet_path), str(truth_path)
 
 
@@ -418,7 +422,9 @@ def build_multi_narrative_world(seed: int = 13, anchor: datetime | None = None,
 
     rows, pid = [], 0
     def new_id():
-        nonlocal pid; pid += 1; return f"mn{pid:05d}"
+        nonlocal pid
+        pid += 1
+        return f"mn{pid:05d}"
 
     sub_clusters = {}   # narrative index -> list of account ids
     all_actor_accounts = []
@@ -524,7 +530,9 @@ def build_doppelganger_world(seed: int = 23, anchor: datetime | None = None):
 
     rows, pid = [], 0
     def new_id():
-        nonlocal pid; pid += 1; return f"dg{pid:05d}"
+        nonlocal pid
+        pid += 1
+        return f"dg{pid:05d}"
 
     fake_outlet = "acct_fakeoutlet"
     amplifiers = [f"acct_dg_amp_{i:02d}" for i in range(14)]
@@ -599,10 +607,12 @@ def write_doppelganger(out_dir: str, seed: int = 23) -> tuple[str, str]:
     table = pa.Table.from_pylist(rows, schema=EVENT_SCHEMA)
     parquet_path = out / "events_doppel.parquet"
     tmp = parquet_path.with_suffix(".parquet.tmp")
-    pq.write_table(table, tmp); tmp.replace(parquet_path)
+    pq.write_table(table, tmp)
+    tmp.replace(parquet_path)
     truth_path = out / "ground_truth_doppel.json"
     tmp_t = truth_path.with_suffix(".json.tmp")
-    tmp_t.write_text(json.dumps(truth, indent=2)); tmp_t.replace(truth_path)
+    tmp_t.write_text(json.dumps(truth, indent=2))
+    tmp_t.replace(truth_path)
     return str(parquet_path), str(truth_path)
 
 
@@ -613,10 +623,12 @@ def write_multi_narrative(out_dir: str, seed: int = 13) -> tuple[str, str]:
     table = pa.Table.from_pylist(rows, schema=EVENT_SCHEMA)
     parquet_path = out / "events_multinarr.parquet"
     tmp = parquet_path.with_suffix(".parquet.tmp")
-    pq.write_table(table, tmp); tmp.replace(parquet_path)
+    pq.write_table(table, tmp)
+    tmp.replace(parquet_path)
     truth_path = out / "ground_truth_multinarr.json"
     tmp_t = truth_path.with_suffix(".json.tmp")
-    tmp_t.write_text(json.dumps(truth, indent=2)); tmp_t.replace(truth_path)
+    tmp_t.write_text(json.dumps(truth, indent=2))
+    tmp_t.replace(truth_path)
     return str(parquet_path), str(truth_path)
 
 

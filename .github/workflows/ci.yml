@@ -26,5 +26,8 @@ jobs:
       - name: Install
         run: pip install -e ".[dev]"
 
+      - name: Lint (ruff)
+        run: ruff check .
+
       - name: Run smoke tests (through the CLI, the way a user would)
         run: pytest -q

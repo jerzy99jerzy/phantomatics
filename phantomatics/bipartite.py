@@ -62,7 +62,7 @@ class Bipartite:
 def _incidence(
     account_tokens: dict[str, list[str]],
     idf_floor_k: int = 1,
-) -> tuple[list[str], list[str], sp.csr_matrix]:
+) -> tuple[list[str], list[str], sp.csr_matrix, dict[str, int]]:
     """Build IDF-weighted incidence from {account: [tokens]}.
 
     IDF weight for a token shared by k accounts = 1/log2(1+k). No hard cap: a

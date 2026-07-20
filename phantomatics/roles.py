@@ -30,7 +30,6 @@ human review. A bridge is a structural position, not an accusation.
 from dataclasses import dataclass, field
 
 import duckdb
-import igraph as ig
 
 
 @dataclass

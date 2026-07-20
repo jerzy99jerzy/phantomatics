@@ -31,8 +31,11 @@ from dataclasses import dataclass
 #
 # shared_source=4.0 is an EMPIRICAL inflection from a weight sweep, not intuition:
 # below 4.0 the true cluster loses rank-0 to a diffuse noise cluster on the
-# adversarial fixture; at >=4.0 it recovers rank-0 in both worlds (F1 1.0 naive,
-# 0.96 adversarial). Higher adds nothing, so 4.0 avoids overfitting the channel.
+# adversarial fixture; at >=4.0 it recovers rank-0 in both worlds. The sweep's
+# absolute F1 figures predate the hashtag channel; on the current 6-channel
+# engine (defaults, fixture seed 42) the measured recovery is F1 0.96 naive /
+# 0.92 adversarial - see README. Higher than 4.0 adds nothing, so 4.0 avoids
+# overfitting the channel.
 CHANNEL_WEIGHTS: dict[str, float] = {
     "shared_source": 4.0,
     "infra_domain": 2.5,

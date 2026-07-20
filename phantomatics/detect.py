@@ -16,7 +16,6 @@ Output carries provenance labels:
 No attribution here. L2 attribution is a separate, human-in-the-loop stage.
 """
 
-import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -25,7 +24,7 @@ import leidenalg as la
 
 from .channels import Edge
 from .scoring import CHANNELS
-from .scoring import CHANNEL_WEIGHTS, MASS_KNEE, score_cluster
+from .scoring import CHANNEL_WEIGHTS, score_cluster
 
 # CHANNEL_WEIGHTS / MASS_KNEE now live in scoring.py (single source of truth).
 # Re-exported above for backwards compatibility with existing imports.

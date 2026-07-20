@@ -10,7 +10,6 @@ answer 'which tokens hold this cluster together' - the structure the flat
 pairwise graph discarded.
 """
 
-import math
 from dataclasses import dataclass, field
 
 import igraph as ig
@@ -20,7 +19,10 @@ import scipy.sparse as sp
 
 from .bipartite import Bipartite, build_bipartite
 from .scoring import CHANNELS
-from .scoring import CHANNEL_WEIGHTS, MASS_KNEE, resolve_profile, score_cluster
+# CHANNEL_WEIGHTS re-exported on purpose: the engine-equivalence test asserts
+# both engines point at the SAME weight object in scoring.py (identity, not equality).
+from .scoring import CHANNEL_WEIGHTS as CHANNEL_WEIGHTS  # noqa: F401
+from .scoring import resolve_profile, score_cluster
 
 
 @dataclass
@@ -119,13 +121,21 @@ def detect_clusters_bipartite(
         strength, coverage = {}, {}
         m = len(member_global)
         n_pairs = m * (m - 1) / 2
-        gset = set(member_global)
         for ch, R in reindexed.items():
             sub = R[member_global, :][:, member_global].tocoo()
             vals = [v for r, c, v in zip(sub.row, sub.col, sub.data) if r < c]
             strength[ch] = (sum(vals) / len(vals)) if vals else 0.0
             coverage[ch] = (len(vals) / n_pairs) if n_pairs else 0.0
         return strength, coverage
+
+    # one pass over edges for ALL clusters: the old per-cluster scan rebuilt
+    # set(names) for every edge, making this O(clusters x edges x cluster_size).
+    membership = part.membership
+    internal_edge_count: dict[int, int] = {}
+    for e in g.es:
+        a, b = membership[e.source], membership[e.target]
+        if a == b:
+            internal_edge_count[a] = internal_edge_count.get(a, 0) + 1
 
     clusters: list[Cluster] = []
     for cid, members in enumerate(part):
@@ -135,10 +145,7 @@ def detect_clusters_bipartite(
         member_global = [idx[nm] for nm in names]
         strength, coverage = channel_stats(member_global)
 
-        internal_edges = sum(
-            1 for e in g.es
-            if g.vs[e.source]["name"] in set(names) and g.vs[e.target]["name"] in set(names)
-        )
+        internal_edges = internal_edge_count.get(cid, 0)
 
         # Same scorer as the pairwise engine - see scoring.py. Sharing it is what
         # makes engine equivalence a property of the code rather than a coincidence
@@ -176,7 +183,6 @@ def _linking_tokens(bips: dict[str, Bipartite], member_names: list[str], top_k: 
     evidence (which domain, which source, which text bucket) linking members.
     This is what L2 attribution consumes and what the flat pairwise graph erased."""
     out: dict[str, list[str]] = {}
-    members = set(member_names)
     for ch, bp in bips.items():
         rows = [bp.acct_index[a] for a in member_names if a in bp.acct_index]
         if not rows or bp.B.shape[1] == 0:

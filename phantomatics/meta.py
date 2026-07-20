@@ -23,7 +23,6 @@ low in-amplification nodes). We then build origins x narrative-buckets and
 project to find origin communities.
 """
 
-import math
 from dataclasses import dataclass, field
 
 import duckdb

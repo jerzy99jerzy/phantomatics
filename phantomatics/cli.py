@@ -74,7 +74,10 @@ def cmd_fixture(args):
 
 def cmd_meta(args):
     con = duckdb.connect()
-    con.execute(f"CREATE VIEW posts AS SELECT * FROM read_parquet('{args.snapshot}')")
+    # Relation API, not an f-string into SQL: the snapshot path is user input,
+    # and interpolating it into a query is an injection surface (and breaks on
+    # paths containing quotes). read_parquet() takes the path as data.
+    con.read_parquet(args.snapshot).create_view("posts")
     metas = meta.detect_meta_clusters(con, window_s=args.window)
 
     report = {
@@ -93,7 +96,7 @@ def cmd_meta(args):
         print(f"     origins: {', '.join(m.origins)}")
 
     if args.truth:
-        truth = json.loads(open(args.truth).read())
+        truth = json.loads(Path(args.truth).read_text())
         coord = set(truth.get("meta_cluster_origins", []))
         noise = set(truth.get("noise_origins", []))
         if coord and metas:
@@ -121,7 +124,10 @@ def cmd_meta(args):
 
 def cmd_detect(args):
     con = duckdb.connect()
-    con.execute(f"CREATE VIEW posts AS SELECT * FROM read_parquet('{args.snapshot}')")
+    # Relation API, not an f-string into SQL: the snapshot path is user input,
+    # and interpolating it into a query is an injection surface (and breaks on
+    # paths containing quotes). read_parquet() takes the path as data.
+    con.read_parquet(args.snapshot).create_view("posts")
     n_posts, n_authors = con.execute(
         "SELECT count(*), count(DISTINCT author_id) FROM posts"
     ).fetchone()
