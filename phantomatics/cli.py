@@ -191,10 +191,10 @@ def cmd_detect(args):
     print(f"clusters (size>={args.min_size}): {len(clusters)}")
     for rank, c in enumerate(clusters[:5]):
         cov = c.channel_coverage
-        # rank = pozycja w rankingu (0 = najwyzszy score); cid = surowy indeks
-        # spolecznosci z Leiden, ktory NIE odpowiada rankingowi i rozni sie miedzy
-        # silnikami. Wczesniej drukowalismy cid jako "#", co mylnie sugerowalo, ze
-        # silniki daja rozne top-klastry - w rzeczywistosci top-ranked jest identyczny.
+        # rank = ranking position (0 = highest score); cid = the raw Leiden
+        # community index, which does NOT correspond to rank and differs between
+        # engines. We used to print cid as "#", which misleadingly suggested the
+        # engines produced different top clusters - in reality top-ranked is identical.
         print(
             f"  rank {rank} (leiden_cid={c.cluster_id}) score={c.score} "
             f"(dens={c.density} x corrob={c.corroboration} x mass={c.mass}) "

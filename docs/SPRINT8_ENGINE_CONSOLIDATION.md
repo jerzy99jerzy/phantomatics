@@ -1,65 +1,65 @@
-# Sprint 8 - domknięcie Długu-1: jeden silnik, pairwise jako oracle
+# Sprint 8 - closing Debt-1: one engine, pairwise as the oracle
 
-Sprint porządkowy, bez nowej funkcjonalności. Domyka najstarszy otwarty dług z
-code review (Sprint 5), który przez trzy sprinty czekał na decyzję: dwa
-równoległe silniki detekcji (`detect.py` pairwise + `detect_bipartite.py`).
+A housekeeping sprint, no new functionality. It closes the oldest open debt from
+the code review (Sprint 5), which waited three sprints for a decision: two parallel
+detection engines (`detect.py` pairwise + `detect_bipartite.py`).
 
-## Decyzja
+## Decision
 
-Review dawał wybór: pairwise do `tests/` jako oracle albo usunąć. Mapa zależności
-rozstrzygnęła to za mnie - **nie dało się usunąć pairwise czysto**, bo
-`channels.py` był load-bearing niezależnie: `_simhash64` importowały z niego
-bipartyt i meta, a `CHANNELS` szło do wielu miejsc. "Usuń pairwise" wyrwałoby
-fundament pod bipartytem.
+The review offered a choice: pairwise into `tests/` as an oracle, or remove it. The
+dependency map settled it for me - **pairwise could not be removed cleanly**,
+because `channels.py` was load-bearing independently: `_simhash64` was imported from
+it by bipartite and meta, and `CHANNELS` went to many places. "Remove pairwise"
+would have torn out the foundation under bipartite.
 
-Więc decyzja: **pairwise zostaje jako oracle poprawności, ale przechodzi z roli
-równorzędnego silnika produkcyjnego do roli wyłącznie testowej.**
+So the decision: **pairwise stays as a correctness oracle, but moves from the role
+of a peer production engine to a test-only role.**
 
-## Co zrobione
+## What was done
 
-1. **`text.py`** - wyodrębnione `simhash64` / `hamming` z channels. Bipartyt i
-   meta importują teraz z neutralnego modułu, nie z legacy. Usunięcie pairwise w
-   przyszłości nie może już zepsuć prymitywów, od których zależy reszta.
-   (Domyka też Dług-3 z review: `_simhash64` w zawieszeniu.)
+1. **`text.py`** - extracted `simhash64` / `hamming` from channels. Bipartite and
+   meta now import from a neutral module, not from legacy. Removing pairwise in the
+   future can no longer break the primitives the rest depends on. (This also closes
+   Debt-3 from the review: `_simhash64` in limbo.)
 
-2. **`CHANNELS` wyprowadzone z `CHANNEL_WEIGHTS`** w scoring.py. Lista kanałów to
-   teraz klucze wag - "kanał bez wagi" jest strukturalnie niemożliwy, nie coś, co
-   test łapie po fakcie. Jedno źródło prawdy o kanałach.
+2. **`CHANNELS` derived from `CHANNEL_WEIGHTS`** in scoring.py. The channel list is
+   now the weight keys - "a channel without a weight" is structurally impossible,
+   not something a test catches after the fact. One source of truth about channels.
 
-3. **`--engine` usunięty z CLI.** Bipartyt jest jedynym silnikiem produkcyjnym.
-   Statystyka kanałów w raporcie idzie teraz z macierzy bipartytu (nnz), a nie z
-   osobnego przebiegu pairwise - cmd_detect nie woła już `channels.extract_all`
-   wcale. Stara flaga daje czysty błąd argparse, nie crash.
+3. **`--engine` removed from the CLI.** Bipartite is the only production engine. The
+   report's channel statistic now comes from the bipartite matrices (nnz), not from
+   a separate pairwise pass - cmd_detect no longer calls `channels.extract_all` at
+   all. The old flag gives a clean argparse error, not a crash.
 
-4. **Oracle jako biblioteka, nie CLI.** Test równoważności (`test_engines_agree_
-   as_a_library_oracle`) woła pairwise bezpośrednio przez import i porównuje
-   top-ranked klaster z bipartytem. Pairwise żyje jako biblioteka dla testu, nie
-   jako komenda użytkownika. Zweryfikowane mutacyjnie: zepsucie rankingu bipartytu
-   wywala oracle.
+4. **The oracle as a library, not a CLI.** The equivalence test
+   (`test_engines_agree_as_a_library_oracle`) calls pairwise directly via import and
+   compares the top-ranked cluster with bipartite. Pairwise lives as a library for
+   the test, not as a user command. Mutation-verified: breaking the bipartite
+   ranking blows up the oracle.
 
-## Stan
+## State
 
-- 24 testy zielone (było 26; netto -2: usunięte 3 testy CLI-engine, dodane 2
-  oracle/detect - bo flaga zniknęła z interfejsu).
-- Recovery bez zmian: F1=0.963 naiwny, profile wpięte, realny pipeline działa.
-- Graf zależności: brak cyklu, bipartyt/meta odplątane od legacy channels dla
-  prymitywów.
+- 24 tests green (was 26; net -2: removed 3 CLI-engine tests, added 2 oracle/detect
+  ones - because the flag left the interface).
+- Recovery unchanged: F1=0.963 naive, profiles wired in, the real pipeline works.
+- Dependency graph: no cycle, bipartite/meta untangled from legacy channels for the
+  primitives.
 
-## Co zostaje z długu (świadomie)
+## What remains of the debt (deliberately)
 
-- `detect.py` + pairwise-specyficzne części `channels.py` (`extract_all`,
-  `*_edges`) zostają jako oracle. To NIE jest martwy kod - to sprawdzalny drugi
-  sposób liczenia tego samego, uruchamiany w teście przy każdym CI. Gdyby kiedyś
-  bipartyt się zepsuł subtelnie, oracle to złapie.
-- Profile wag (`public_dump`) wciąż są rusztowaniem, nie kalibracją - czekają na
-  zbiór z żywym shared_source i sweep. To dług merytoryczny, nie architektoniczny;
-  osobna sprawa od Długu-1.
+- `detect.py` + the pairwise-specific parts of `channels.py` (`extract_all`,
+  `*_edges`) stay as the oracle. This is NOT dead code - it is a verifiable second
+  way of computing the same thing, run in a test on every CI. If bipartite ever
+  broke subtly, the oracle would catch it.
+- The weight profiles (`public_dump`) are still scaffolding, not calibration - they
+  wait on a dataset with a live shared_source and a sweep. That is a substantive
+  debt, not architectural; a separate matter from Debt-1.
 
-## Metawniosek
+## Meta-lesson
 
-Dług, który przez trzy sprinty wyglądał na "usuń albo zostaw", okazał się trzecią
-opcją, której review nie przewidział: **zredukuj rolę, nie byt.** Pairwise nie
-jest ani produkcyjnym silnikiem (usunięty z CLI), ani martwym kodem (żywy oracle
-w CI). Mapa zależności - nie preferencja - wskazała, że czyste usunięcie było
-niemożliwe, a wyodrębnienie prymitywów było warunkiem, żeby w ogóle rozważać
-usunięcie kiedykolwiek.
+A debt that for three sprints looked like "remove or keep" turned out to have a
+third option the review did not foresee: **reduce the role, not the entity.**
+Pairwise is neither a production engine (removed from the CLI) nor dead code (a live
+oracle in CI). The dependency map - not preference - showed that clean removal was
+impossible, and that extracting the primitives was the precondition for considering
+removal at all, ever.

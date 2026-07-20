@@ -324,7 +324,8 @@ def build_multi_origin_world(seed: int = 7, anchor: datetime | None = None,
                 domains=[f"portal-{origin['id'][-2:]}.info"], media_phashes=[],
                 lang="pl", source="synthetic",
             ))
-            # this origin's OWN isolated pod amplifies ONLY this origin
+            # this origin's OWN isolated pod amplifies ONLY this origin (each pod is
+            # isolated: no amplifier shares a source with another pod)
             for a in range(amps_per_origin):
                 amp_id = f"acct_amp_{origin['id'][-2:]}_{a:02d}"
                 rows.append(dict(

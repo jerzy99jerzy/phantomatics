@@ -1,114 +1,116 @@
-# Sprint 7 - trzy kroki naraz: wielonarracyjność, profile wag, Doppelganger
+# Sprint 7 - three steps at once: multi-narrative, weight profiles, Doppelganger
 
-Trzy naturalne następstwa Sprintu 6, zrealizowane razem, bo się zazębiają: fixture
-wielonarracyjny ujawnia, po co profile wag, a Doppelganger dowodzi, że profil
-dostępności kanałów jest własnością źródła, nie systemu.
+Three natural follow-ons from Sprint 6, done together because they interlock: the
+multi-narrative fixture reveals why weight profiles are needed, and Doppelganger
+proves that the channel-availability profile is a property of the source, not the
+system.
 
 ---
 
-## Krok 1: fixture wielonarracyjny - potwierdzenie
+## Step 1: the multi-narrative fixture - confirmation
 
-Sprint 6 na realnych danych IRA pokazał, że jeden atrybuowany aktor to NIE jeden
-klaster - to kilka podoperacji o różnych narracjach (LeftTroll/RightTroll/
-NonEnglish/HashtagGamer). Zbudowałem to jako kontrolowany fixture: jeden operator,
-N równoległych narracji, każda z własnym podbotnetem, bańką hashtagów i domeną
-frontową; podbotnety łączy tylko słaba wspólna infrastruktura back-endu operatora.
+Sprint 6 on real IRA data showed that one attributed actor is NOT one cluster - it
+is several sub-operations with different narratives (LeftTroll/RightTroll/
+NonEnglish/HashtagGamer). I built this as a controlled fixture: one operator, N
+parallel narratives, each with its own sub-botnet, hashtag bubble and front domain;
+the sub-botnets are linked only by the operator's weak shared back-end
+infrastructure.
 
-Prawda podstawowa zapisuje OBIE warstwy: podklastry per narracja (co detektor ma
-odzyskać) i pełny zbiór aktora (co połączyłaby atrybucja - robiona osobno przez
-człowieka). To pozwala mierzyć WŁAŚCIWĄ metrykę: czystość wewnątrzklastrową per
-narracja, nie recall względem monolitu.
+The ground truth records BOTH layers: the per-narrative sub-clusters (what the
+detector should recover) and the full actor set (what attribution would join - done
+separately by a human). This lets us measure the RIGHT metric: intra-cluster purity
+per narrative, not recall against the monolith.
 
-[zmierzone] Detektor rozdziela 3 narracje na 3 czyste podklastry (czystość 1.00
-każdy), organiczny szum osobno. Dokładnie zachowanie, którego nauczył się na IRA,
-teraz odtworzone w syntetyku z prawdą podstawową.
+[measured] The detector splits 3 narratives into 3 clean sub-clusters (purity 1.00
+each), organic noise separately. Exactly the behaviour it learned on IRA, now
+reproduced in synthetic data with ground truth.
 
-Poboczne znalezisko: klaster organiczny (30 kont) trzymał się na współdzielonych
-organicznych hashtagach - ale jego score był 28x niższy niż narracyjnych, więc
-triage go odfiltruje. To NIE fałszywy pozytyw, tylko słaby klaster. Ale ujawniło
-ryzyko: na źródle, gdzie hashtag jest dominującym żywym kanałem, organiczne
-hashtagi mogą generować klastry-śmieci. To jest argument za krokiem 2.
+Side finding: the organic cluster (30 accounts) held together on shared organic
+hashtags - but its score was 28x lower than the narrative ones, so triage filters
+it out. This is NOT a false positive, just a weak cluster. But it revealed a risk:
+on a source where hashtag is the dominant live channel, organic hashtags can
+generate junk clusters. This is the argument for step 2.
 
-## Krok 2: profile wag per źródło - hipoteza OBALONA, potem naprawiona
+## Step 2: per-source weight profiles - hypothesis REFUTED, then fixed
 
-Sprint 6: różne źródła mają różne żywe kanały (pełne API vs publiczny dump).
-Dodałem `WEIGHT_PROFILES` (`full_api`, `public_dump`) i wpiąłem `--profile` w
-detekcję (fuzja + scoring).
+Sprint 6: different sources have different live channels (full API vs public dump).
+I added `WEIGHT_PROFILES` (`full_api`, `public_dump`) and wired `--profile` into
+detection (fusion + scoring).
 
-**Pierwsza wersja profilu była błędna i dane to pokazały.** Rozumowałem:
-"na publicznym dumpie hashtag jest organiczno-szumny, więc obniż jego wagę (2.0->1.5)
-i podnieś knee (20->35), żeby stłumić słabe klastry hashtagowe". [zmierzone] Na
-realnych IRA to POGORSZYŁO wynik: czystość 0.82 -> 0.79, zgubiony czysty klaster
-HashtagGamer.
+**The first version of the profile was wrong and the data showed it.** I reasoned:
+"on a public dump the hashtag is organic-noisy, so lower its weight (2.0->1.5) and
+raise the knee (20->35) to damp weak hashtag clusters". [measured] On real IRA this
+WORSENED the result: purity 0.82 -> 0.79, lost the clean HashtagGamer cluster.
 
-**Dlaczego:** HashtagGamer to podoperacja DEFINIOWANA przez hashtagi. Kara za
-hashtag uderzyła w prawdziwy sygnał, nie w szum. `content_neardup` promowany do
-3.0 nie skompensował, bo to grupa hashtagowa, nie duplikatów tekstu.
+**Why:** HashtagGamer is a sub-operation DEFINED by hashtags. Penalizing hashtag hit
+the real signal, not the noise. `content_neardup` promoted to 3.0 did not compensate,
+because it is a hashtag group, not a text-duplicate one.
 
-[wniosek] To dokładnie ten sam błąd, który projekt złapał już trzy razy: **wagi
-zbudowane z rozumowania o threat modelu, nie z pomiaru na danych, powtarzają błąd,
-który miały naprawić.** Naprawa: `public_dump` koryguje teraz TYLKO dowodliwie
-martwy kanał (`shared_source`, którego strukturę retweetu eksport usuwa) i poza
-tym śledzi `full_api`. Hashtag NIE jest karany, bo bywa sygnałem definiującym.
-Knee równy full_api. [zmierzone] Po naprawie: 0.82 = 0.82, profil nie psuje nic,
-czego nie musi.
+[inference] This is exactly the same mistake the project has already caught three
+times: **weights built from reasoning about the threat model, not from measurement
+on data, repeat the mistake they were meant to fix.** Fix: `public_dump` now
+corrects ONLY the provably-dead channel (`shared_source`, whose retweet structure
+the export strips) and otherwise tracks `full_api`. Hashtag is NOT penalized,
+because it is sometimes the defining signal. Knee equal to full_api. [measured]
+After the fix: 0.82 = 0.82, the profile breaks nothing it does not have to.
 
-Właściwy status kroku 2: profile to **rusztowanie na przyszłe KALIBROWANE wagi**,
-nie gotowe strojenie. Różnica full_api/public_dump ujawni się dopiero na zbiorze,
-gdzie shared_source jest częściowo żywy i wprowadzałby szum - czego IRA nie testuje.
-Świadomie NIE stroję wag pod threat model; czekają na sweep na realnym zbiorze
-z żywym shared_source.
+The proper status of step 2: profiles are **scaffolding for future CALIBRATED
+weights**, not finished tuning. The full_api/public_dump difference will only reveal
+itself on a dataset where shared_source is partly live and would introduce noise -
+which IRA does not test. I deliberately do NOT tune weights to a threat model; they
+wait on a sweep on a real dataset with a live shared_source.
 
-## Krok 3: Doppelganger - inny threat model, odwrócony profil kanałów
+## Step 3: Doppelganger - a different threat model, an inverted channel profile
 
-[projekt/syntetyk] WAŻNE: nie mam dostępu do realnych IOC Doppelgangera z tego
-środowiska (listy domen Qurium/EU DisinfoLab nie są w dozwolonych domenach sieci).
-Zbudowałem REALISTYCZNY fixture z PUBLICZNIE UDOKUMENTOWANYCH TTP operacji
-(typosquat domeny "news" klonujące realne outlety, współdzielony back-end,
-recykling assetów), NIE z realnych wskaźników. Fixture sam się oznacza jako
-syntetyk (`provenance` w prawdzie podstawowej), żeby nikt nie wziął jego domen
-za realne IOC.
+[design/synthetic] IMPORTANT: I do not have access to real Doppelganger IOCs from
+this environment (the Qurium/EU DisinfoLab domain lists are not in the allowed
+network domains). I built a REALISTIC fixture from PUBLICLY DOCUMENTED operation
+TTPs (typosquat "news" domains cloning real outlets, a shared back-end, asset
+recycling), NOT from real indicators. The fixture labels itself as synthetic
+(`provenance` in the ground truth), so no one mistakes its domains for real IOCs.
 
-Doppelganger różni się od IRA threat modelem: jest INFRASTRUKTURALNY (fałszywe
-domeny "news", nie kampanie hashtagowe) i recyklinguje assety (te same obrazy
-artykułów w wielu fałszywych outletach).
+Doppelganger differs from IRA in threat model: it is INFRASTRUCTURAL (fake "news"
+domains, not hashtag campaigns) and recycles assets (the same article images across
+many fake outlets).
 
-[zmierzone] Ten sam detektor, bez zmian w kodzie, odwrócił profil kanałów:
+[measured] The same detector, no code changes, inverted the channel profile:
 
-| kanał | IRA (public dump) | Doppelganger |
+| channel | IRA (public dump) | Doppelganger |
 |---|---|---|
-| content_hashtag | dominujący | **0** |
-| infra_domain | ~martwy (2) | **106, dominujący** |
-| content_phash | 0 | **100, żywy** |
+| content_hashtag | dominant | **0** |
+| infra_domain | ~dead (2) | **106, dominant** |
+| content_phash | 0 | **100, live** |
 
-Odzysk na Doppelgangerze: F1=0.97 (P=0.94, R=1.00) na infra+phash. Klaster łapie
-15 amplifikatorów + outlet, jeden FP (bridge - semi-skoordynowany, poprawnie).
+Recovery on Doppelganger: F1=0.97 (P=0.94, R=1.00) on infra+phash. The cluster
+catches 15 amplifiers + the outlet, one FP (the bridge - semi-coordinated,
+correctly).
 
-[wniosek] To dowodzi dwóch rzeczy naraz: (1) architektura kanałów generalizuje na
-inny threat model bez zmian w kodzie; (2) profil dostępności kanałów jest
-własnością ŹRÓDŁA/OPERACJI, nie systemu - co jest całym uzasadnieniem kroku 2.
+[inference] This proves two things at once: (1) the channel architecture generalizes
+to a different threat model with no code changes; (2) the channel-availability
+profile is a property of the SOURCE/OPERATION, not the system - which is the whole
+justification for step 2.
 
 ---
 
-## Stan i ograniczenia
+## State and limits
 
-- 26 testów (dodane 6), wszystkie syntetyczne, bez sieci. Testy profilu i
-  Doppelgangera zweryfikowane mutacyjnie.
-- Doppelganger to syntetyk z TTP, nie realne dane. Realna walidacja wymaga listy
-  domen z Qurium/EU DisinfoLab - poza zasięgiem sieci tego środowiska.
-- Profile wag są rusztowaniem, nie kalibracją. `public_dump` różni się od
-  `full_api` tylko na martwym kanale; realne strojenie czeka na zbiór z żywym
-  shared_source i sweep.
-- Metryka wielonarracyjna (czystość podklastra) zależy od account_category jako
-  proxy prawdy podoperacji na IRA - to przybliżenie (kategorie Clemson to etykiety,
-  nie granice koordynacji).
+- 26 tests (6 added), all synthetic, no network. The profile and Doppelganger tests
+  are mutation-verified.
+- Doppelganger is synthetic from TTPs, not real data. Real validation needs a domain
+  list from Qurium/EU DisinfoLab - outside this environment's network reach.
+- Weight profiles are scaffolding, not calibration. `public_dump` differs from
+  `full_api` only on the dead channel; real tuning waits on a dataset with a live
+  shared_source and a sweep.
+- The multi-narrative metric (sub-cluster purity) depends on account_category as a
+  proxy for sub-operation truth on IRA - an approximation (Clemson categories are
+  labels, not coordination boundaries).
 
-## Metawniosek
+## Meta-lesson
 
-Krok 2 to czwarty raz, gdy pomiar obalił założenie zbudowane z rozumowania.
-Wcześniej: adwersarialny fixture ("infra trzyma najdłużej"), mutacja (mój
-tautologiczny test), realne dane (hierarchia kanałów + metryka odzysku). Teraz:
-profil public_dump zbudowany z threat modelu pogorszył wynik, bo ukarał sygnał,
-który wziąłem za szum. Reguła jest już nie hipotezą tylko wzorcem: **każda waga,
-próg czy profil zbudowany z rozumowania, nie z pomiaru, jest podejrzany do czasu
-sweepu na danych, których nie kontrolujesz.**
+Step 2 is the fourth time measurement refuted an assumption built from reasoning.
+Earlier: the adversarial fixture ("infra holds longest"), mutation (my tautological
+test), real data (the channel hierarchy + the recovery metric). Now: the public_dump
+profile built from a threat model worsened the result, because it penalized a signal
+I took for noise. The rule is no longer a hypothesis but a pattern: **any weight,
+threshold or profile built from reasoning, not measurement, is suspect until swept
+on data you do not control.**

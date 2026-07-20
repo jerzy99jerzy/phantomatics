@@ -1,120 +1,119 @@
-# Sprint 6 - konfrontacja z realnymi danymi (IRA / FiveThirtyEight)
+# Sprint 6 - confronting real data (IRA / FiveThirtyEight)
 
-Pierwszy sprint, w którym system dotyka realnych danych zamiast syntetyku.
-Zbiór: archiwum IRA (Internet Research Agency) z projektu Clemson/FiveThirtyEight
-na GitHub - konta atrybuowane przez Twittera do rosyjskiej operacji wpływu,
-publiczne, historyczne, martwe. Próbka: 40 000 tweetów, 60 kont, jeden znany aktor.
+The first sprint where the system touches real data instead of the synthetic set.
+Dataset: the IRA (Internet Research Agency) archive from the Clemson/FiveThirtyEight
+project on GitHub - accounts attributed by Twitter to a Russian influence operation,
+public, historical, dead. Sample: 40,000 tweets, 60 accounts, one known actor.
 
-Cel: zmierzyć odzysk (recovery) na danych, gdzie prawda podstawowa jest dana
-(cały zbiór = jeden aktor), i zobaczyć, co pęka. Przewidywałem, że coś pęknie.
-Pękły dwie rzeczy, obie pouczające, plus trzecia okazała się nie pęknięciem tylko
-błędną metryką.
+Goal: measure recovery on data where ground truth is given (the whole set = one
+actor), and see what breaks. I expected something to break. Two things broke, both
+instructive, plus a third that turned out to be not a break but a wrong metric.
 
 ---
 
-## Pęknięcie 1: cztery z pięciu kanałów są martwe na realnych danych
+## Break 1: four of five channels are dead on real data
 
-Adapter IRA (`phantomatics/adapters/ira.py`) ujawnił, jak realny schemat rozjeżdża
-się z `EVENT_SCHEMA` - i że rozjazd zabija większość sygnału:
+The IRA adapter (`phantomatics/adapters/ira.py`) exposed how the real schema
+diverges from `EVENT_SCHEMA` - and that the divergence kills most of the signal:
 
-| kanał | na syntetyku | na realnym IRA | dlaczego |
+| channel | on synthetic | on real IRA | why |
 |---|---|---|---|
-| `content_phash` | działa | **0 krawędzi** | dumpy nie zawierają perceptual hashy |
-| `temporal_coretweet` | działa | **0 krawędzi** | brak struktury retweetu (patrz niżej) |
-| `shared_source` | **waga 4.0, najsilniejszy** | 6 krawędzi | 89% retweetow bez markera w tekscie |
-| `infra_domain` | działa | 2 krawędzie | wszystko skrocone przez t.co |
-| `content_neardup` | działa | 42 krawędzie | jedyny w pelni dostepny |
+| `content_phash` | works | **0 edges** | dumps carry no perceptual hashes |
+| `temporal_coretweet` | works | **0 edges** | no retweet structure (see below) |
+| `shared_source` | **weight 4.0, strongest** | 6 edges | 89% of retweets have no marker in text |
+| `infra_domain` | works | 2 edges | everything shortened via t.co |
+| `content_neardup` | works | 42 edges | the only fully available one |
 
-[zmierzone] Pierwszy run: odzysk **18%** znanego aktora (vs ~100% na syntetyku).
+[measured] First run: recovery of **18%** of the known actor (vs ~100% on
+synthetic).
 
-Najważniejszy pojedynczy fakt: **`shared_source`, mój najodporniejszy kanał, na
-którym oparłem cały Sprint 3 i 4, jest praktycznie niedostępny w realnych
-publicznych dumpach.** 89% retweetow (19333 z 21625) nie ma ZADNEGO markera
-retweetu w tekscie - Twitter usuwa strukture przy eksporcie. To nie jest slaby
-parser, to nieodwracalna utrata informacji w zrodle.
+The single most important fact: **`shared_source`, my most resistant channel, on
+which I built all of Sprint 3 and 4, is practically unavailable in real public
+dumps.** 89% of retweets (19,333 of 21,625) have NO retweet marker in the text -
+Twitter strips the structure on export. This is not a weak parser, it is an
+irreversible loss of information at the source.
 
-[wniosek] Cala hierarchia wag byla kalibrowana na syntetyku, gdzie te kanaly
-istnialy. Na realnych danych zalozenie "shared_source trzyma najdluzej" jest
-prawdziwe teoretycznie, ale bezuzyteczne praktycznie - kanal nie istnieje.
-To jest dokladnie ten rodzaj rozjazdu syntetyk->realne, ktory tylko realne dane
-moga pokazac.
+[inference] The whole weight hierarchy was calibrated on synthetic data where these
+channels existed. On real data the assumption "shared_source holds longest" is true
+theoretically but useless practically - the channel does not exist. This is exactly
+the kind of synthetic->real divergence that only real data can show.
 
-## Naprawa: dwa sygnaly, ktore realne dane MAJA, a system nie uzywal
+## Fix: two signals real data HAS that the system was not using
 
-Konfrontacja z danymi wskazala, gdzie jest realny sygnal:
+Confronting the data pointed to where the real signal is:
 
-**1. Konkretny link t.co jako wspoldzielony token (nie domena).** Odrzucalem t.co
-jako domene-smiec - i slusznie, jako *domene*. Ale konkretny link t.co
-wspoldzielony przez wiele kont to TEN SAM cel URL. 283 takie linki w probce.
-Wyrzucalem najsilniejszy dostepny sygnal infrastrukturalny, bo traktowalem t.co
-jak domene zamiast jak wspoldzielony identyfikator celu. Naprawa w adapterze:
-zachowaj pelny link t.co jako token `tco:...`. [zmierzone] infra_domain: 2 -> 28
-krawedzi.
+**1. A specific t.co link as a shared token (not the domain).** I was rejecting t.co
+as a junk domain - and rightly so, as a *domain*. But a specific t.co link shared
+across many accounts is the SAME target URL. 283 such links in the sample. I was
+throwing away the strongest available infrastructure signal because I treated t.co
+as a domain instead of a shared target identifier. Fix in the adapter: keep the full
+t.co link as a `tco:...` token. [measured] infra_domain: 2 -> 28 edges.
 
-**2. Nowy kanal `content_hashtag`.** 425 hashtagow uzywanych przez >=3 konta IRA -
-klasyczny sygnal koordynacji (jednoczesne pchanie tego samego tagu), ktorego
-system w ogole nie mial. Krytycznie: hashtagi PRZEZYWAJA eksport danych, gdy
-struktura retweetu i pelne URL-e nie. [zmierzone] content_hashtag: 362 krawedzie -
-najsilniejszy kanal na realnych danych.
+**2. A new `content_hashtag` channel.** 425 hashtags used by >=3 IRA accounts - a
+classic coordination signal (simultaneously pushing the same tag) that the system
+did not have at all. Critically: hashtags SURVIVE the data export when retweet
+structure and full URLs do not. [measured] content_hashtag: 362 edges - the
+strongest channel on real data.
 
-Po naprawie: pokrycie kont w klastrach **18% -> 36%** (podwojenie).
+After the fix: account coverage in clusters **18% -> 36%** (a doubling).
 
-## Pęknięcie 3, które nie bylo pęknięciem: operacja jest wielonarracyjna
+## Break 3, which was not a break: the operation is multi-narrative
 
-36% wygladalo jak polowiczna porazka - dopoki nie sprawdzilem, na co mapuja sie
-wykryte klastry. [zmierzone] Klastry czysto odwzorowuja kategorie operacyjne IRA:
+36% looked like a half-failure - until I checked what the detected clusters map to.
+[measured] The clusters cleanly mirror the IRA operational categories:
 
 ```
-klaster 1: 3/3 HashtagGamer      (dedykowana grupa do gier hashtagowych)
-klaster 3: 4/4 NonEnglish        (operacja rosyjskojezyczna)
-klaster 2: 7/10 RightTroll       (spojna banka prawicowa)
-klaster 0: 4/5 LeftTroll         (spojna banka lewicowa)
+cluster 1: 3/3 HashtagGamer      (a dedicated hashtag-gaming group)
+cluster 3: 4/4 NonEnglish        (the Russian-language operation)
+cluster 2: 7/10 RightTroll       (a coherent right-wing bubble)
+cluster 0: 4/5 LeftTroll         (a coherent left-wing bubble)
 ```
 
-[wniosek] System nie zawiodl przy 36% - **poprawnie rozdzielil jedna atrybuowana
-operacje na jej rzeczywiste podoperacje o roznych narracjach.** LeftTroll i
-RightTroll NIE POWINNY byc jednym klastrem koordynacji tresciowej: pchaly przeciwne
-narracje (BlackLivesMatter vs MAGA). Metryka "recall wzgledem calego aktora" byla
-zla - zakladala jeden klaster = caly aktor, co jest prawda ATRYBUCYJNA, nie
-prawda KOORDYNACYJNA. Wlasciwa metryka to spojnosc wewnetrzna klastrow, a ta jest
-wysoka.
+[inference] The system did not fail at 36% - it **correctly split one attributed
+operation into its real sub-operations with different narratives.** LeftTroll and
+RightTroll SHOULD NOT be one content-coordination cluster: they pushed opposite
+narratives (BlackLivesMatter vs MAGA). The "recall against the whole actor" metric
+was wrong - it assumed one cluster = the whole actor, which is an ATTRIBUTION truth,
+not a COORDINATION truth. The right metric is internal cluster coherence, and that
+is high.
 
-To odwraca wniosek: na realnych danych system dziala LEPIEJ niz sugerowal surowy
-recall - tylko syntetyczna prawda podstawowa byla zlym wzorcem porownania.
+This inverts the conclusion: on real data the system works BETTER than raw recall
+suggested - it was only the synthetic ground truth that was a bad benchmark.
 
 ---
 
-## Konsekwencje dla projektu
+## Consequences for the project
 
-1. **Syntetyczny fixture byl za prosty w jednym wymiarze:** zakladal pojedyncza
-   spojna narracje. Realna operacja prowadzi kilka rownoleglych. Nastepny fixture
-   powinien miec wiele narracji pod jednym aktorem, zeby testowac rozdzielanie
-   podoperacji, nie tylko odzysk monolitu.
+1. **The synthetic fixture was too simple in one dimension:** it assumed a single
+   coherent narrative. A real operation runs several in parallel. The next fixture
+   should have multiple narratives under one actor, to test sub-operation splitting,
+   not just monolith recovery.
 
-2. **Wagi kanalow wymagaja profilu dostepnosci per zrodlo.** Na feedzie z pelnym
-   API (retweet structure, unwrapped URLs) shared_source dominuje. Na publicznym
-   dumpie dominuje hashtag i near-dup. System powinien raportowac, ktore kanaly sa
-   ZYWE na danym zrodle, i czytac wynik przez ten profil - co adapter juz robi
-   (`channel_availability` w LoadReport).
+2. **Channel weights need a per-source availability profile.** On a full-API feed
+   (retweet structure, unwrapped URLs) shared_source dominates. On a public dump,
+   hashtag and near-dup dominate. The system should report which channels are LIVE
+   on a given source, and read the result through that profile - which the adapter
+   already does (`channel_availability` in the LoadReport).
 
-3. **Metryka odzysku musi rozrozniac koordynacje od atrybucji.** "Ile kont aktora
-   odzyskalismy" miesza dwa pytania. Wlasciwe: "czy wykryte klastry sa spojne
-   wewnetrznie i czy mapuja sie na rozne narracje/podoperacje".
+3. **The recovery metric must distinguish coordination from attribution.** "How many
+   of the actor's accounts did we recover" conflates two questions. The right one:
+   "are the detected clusters internally coherent, and do they map to different
+   narratives/sub-operations".
 
-## Ograniczenia tego pomiaru
+## Limits of this measurement
 
-- Jedna probka (40k z ~3M), jeden zbior (IRA). Doppelganger (nowszy, inny threat
-  model) da inny profil dostepnosci kanalow - do zrobienia.
-- Brak prawdy podstawowej dla PODoperacji - mapowanie na account_category to
-  przyblizenie (kategorie sa etykietami Clemson, nie granicami koordynacji).
-- t.co nierozwiniete: konkretny link jest tokenem, ale nie wiemy, DOKAD prowadzi.
-  Rozwiniecie wymagaloby odpytania t.co (rate-limit, ToS) - swiadomie pominiete.
+- One sample (40k of ~3M), one dataset (IRA). Doppelganger (newer, a different
+  threat model) will give a different channel-availability profile - to be done.
+- No ground truth for SUB-operations - the mapping to account_category is an
+  approximation (the categories are Clemson labels, not coordination boundaries).
+- t.co unexpanded: the specific link is a token, but we do not know WHERE it leads.
+  Expanding would require querying t.co (rate limits, ToS) - deliberately skipped.
 
-## Metawniosek
+## Meta-lesson
 
-Trzeci raz z rzedu systematyczna konfrontacja obalila zalozenie, ktorego
-obserwacja nie ruszala: adwersarialny fixture obalil "infra trzyma najdluzej",
-mutacja obalila moj test, a realne dane obalily cala hierarchie kanalow (najsilniejszy
-kanal nie istnieje w praktyce) I metryke odzysku (mieszala koordynacje z
-atrybucja). Regula sie utrwala: **zanim zaufasz liczbie z syntetyku, sprawdz ja na
-danych, ktorych nie kontrolujesz.**
+The third time in a row that a systematic confrontation refuted an assumption
+observation would not touch: the adversarial fixture refuted "infra holds longest",
+mutation refuted my test, and real data refuted the whole channel hierarchy (the
+strongest channel does not exist in practice) AND the recovery metric (it conflated
+coordination with attribution). The rule solidifies: **before you trust a number
+from synthetic data, check it on data you do not control.**

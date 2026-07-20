@@ -1,186 +1,186 @@
-# Pairwise vs Bipartite: mechanizm różnicy, krok po kroku
+# Pairwise vs bipartite: the mechanism of the difference, step by step
 
-Ten dokument rozwija wątpliwość z poprzedniego review ("18 vs 19 kont, różne
-peryferia") i prześledza ją do końca. Wniosek zmienił się w trakcie analizy,
-więc zaczynam od korekty własnej wcześniejszej diagnozy.
-
----
-
-## 0. Korekta: co naprawdę się różni (i czego NIE napisałem dobrze)
-
-W poprzednim review napisałem, że silniki "dają nieco różne klastry (size 18 vs
-19 na naiwnym)" i że "przełączenie silnika zmienia peryferyjne członkostwo
-klastra". To było prawdą tylko powierzchownie i **źle zdiagnozowane**. Prześledzenie
-mechanizmu ujawniło trzy rzeczy, których wtedy nie widziałem:
-
-1. **Top-ranked klaster jest bit-identyczny w obu silnikach** - 14 kont, zero
-   różnicy. Klaster, który realnie się liczy (najwyższy score, prawdziwy sygnał
-   koordynacji), jest w obu ścieżkach dokładnie ten sam.
-
-2. **Liczby "18 vs 19" pochodziły z bug-a raportowania, nie z detekcji.** CLI
-   drukowało `cluster_id` (surowy indeks społeczności z Leiden) jako etykietę
-   "#", a `cluster_id` NIE odpowiada pozycji w rankingu i różni się między
-   silnikami. `grep "#0"` łapał więc **różne klastry** w obu silnikach - oba
-   przypadkiem o etykiecie cluster_id=0, oba na DNIE rankingu (najniższy score),
-   a nie na szczycie. Porównywałem jabłko z gruszką, myśląc że to dwa jabłka.
-
-3. **Realna różnica jest na rank-1 (klaster szumu), nie na rank-0.** 18 vs 19
-   kont dotyczy klastra o score ~0.03 (dwadzieścia razy niższym niż top), który
-   jest zlepkiem organicznego szumu, nie sygnałem koordynacji.
-
-Bug raportowania naprawiony (CLI drukuje teraz `rank N (leiden_cid=M)`). Poniżej
-prawdziwy mechanizm różnicy, która pozostaje realna, ale w zupełnie innym
-miejscu niż sądziłem.
+This document takes the reservation from the previous review ("18 vs 19 accounts,
+different periphery") and traces it to the end. The conclusion changed during the
+analysis, so I start by correcting my own earlier diagnosis.
 
 ---
 
-## 1. Skąd bierze się różnica - dwie tokenizacje tego samego sygnału
+## 0. Correction: what actually differs (and what I did NOT get right)
 
-Oba silniki liczą pięć kanałów koordynacji. Cztery z nich (infra_domain,
-content_phash, shared_source, temporal_coretweet w rdzeniu) są **równoważne**
-między silnikami, bo opierają się na dokładnym współdzieleniu tokenu (ta sama
-domena, ten sam hash, to samo źródło). Różnica siedzi w JEDNYM kanale:
-**content_neardup** - i pochodną w temporal_coretweet.
+In the previous review I wrote that the engines "produce slightly different
+clusters (size 18 vs 19 on the naive world)" and that "switching the engine changes
+peripheral cluster membership". That was only superficially true and **misdiagnosed**.
+Tracing the mechanism revealed three things I did not see then:
 
-### Pairwise (channels.py): weryfikacja parami
+1. **The top-ranked cluster is bit-identical in both engines** - 14 accounts, zero
+   difference. The cluster that actually matters (highest score, real coordination
+   signal) is exactly the same in both paths.
 
-Stary silnik dla near-dup robi tak:
-1. liczy SimHash każdego tekstu (64-bitowy odcisk)
-2. grupuje w kubełki LSH (banding) żeby znaleźć KANDYDATÓW na pary
-3. dla każdej pary kandydatów **weryfikuje dystans Hamminga** (`<=6 bitów`)
-4. krawędź powstaje TYLKO jeśli para przejdzie weryfikację Hamminga
+2. **The "18 vs 19" numbers came from a reporting bug, not from detection.** The
+   CLI printed `cluster_id` (the raw Leiden community index) as the "#" label, and
+   `cluster_id` does NOT correspond to rank position and differs between engines.
+   So `grep "#0"` was catching **different clusters** in each engine - both happening
+   to have the label cluster_id=0, both at the BOTTOM of the ranking (lowest score),
+   not the top. I was comparing an apple to a pear, thinking they were two apples.
 
-To jest dokładne: dwa teksty są połączone wtedy i tylko wtedy, gdy ich odciski
-różnią się o <=6 bitów. Kubełek LSH to tylko przyspieszenie (redukcja par do
-sprawdzenia), nie kryterium końcowe.
+3. **The real difference is at rank-1 (a noise cluster), not rank-0.** The 18 vs 19
+   accounts concern a cluster of score ~0.03 (twenty times lower than the top),
+   which is a clump of organic noise, not a coordination signal.
 
-### Bipartite (bipartite.py): współczłonkostwo kubełka
-
-Nowy silnik dla near-dup robi tak:
-1. liczy SimHash każdego tekstu
-2. dla każdego z 4 pasm bierze 16-bitowy wycinek jako TOKEN (`nd:band:bucket`)
-3. konto -> lista tokenów kubełkowych; projekcja B·Bᵀ łączy konta dzielące token
-
-Tu **nie ma weryfikacji Hamminga**. Dwa konta są połączone, jeśli wpadły do tego
-samego 16-bitowego kubełka w którymkolwiek paśmie. To jest APROKSYMACJA dokładnej
-relacji near-dup: współczłonkostwo kubełka implikuje bliskość Hamminga
-prawdopodobnie, ale nie deterministycznie.
-
-### Sedno różnicy
-
-- **Pairwise**: krawędź near-dup = udowodniona bliskość (Hamming <=6).
-- **Bipartite**: krawędź near-dup = współdzielony kubełek LSH (bliskość
-  prawdopodobna, niezweryfikowana).
-
-Bipartyt jest odrobinę bardziej HOJNY w kanale near-dup: dopuszcza pary, które
-dzielą kubełek, ale mają dystans Hamminga np. 8-10 (fałszywie bliskie w obrębie
-16-bitowego pasma). Pairwise takie pary odrzuca na kroku weryfikacji.
+The reporting bug is fixed (the CLI now prints `rank N (leiden_cid=M)`). Below is
+the true mechanism of the difference, which remains real but in a completely
+different place than I thought.
 
 ---
 
-## 2. Dlaczego różnica dotyka TYLKO szumu, nie sygnału
+## 1. Where the difference comes from - two tokenizations of the same signal
 
-To jest najważniejsza część i dokładnie to, co czyni aproksymację akceptowalną.
+Both engines compute five coordination channels. Four of them (infra_domain,
+content_phash, shared_source, temporal_coretweet at core) are **equivalent**
+between engines, because they rest on exact token sharing (the same domain, the
+same hash, the same source). The difference sits in ONE channel:
+**content_neardup** - and a derivative in temporal_coretweet.
 
-Prawdziwy skoordynowany klaster (top-ranked, 14 kont) jest spojony przez **wiele
-kanałów naraz**: współdzieloną domenę (infra), reużyte phashe, wspólne źródło
-(shared_source), ciasny co-retweet. Te kanały są w obu silnikach IDENTYCZNE, bo
-opierają się na dokładnym tokenie. Klaster koordynacji nie potrzebuje kanału
-near-dup, żeby się utrzymać - trzyma się na infrze i shared_source, które są
-bit-identyczne. Dlatego rank-0 jest ten sam co do konta.
+### Pairwise (channels.py): pairwise verification
 
-Klaster szumu (rank-1) to co innego. Prześledziłem konta, które się różnią:
+The old engine does near-dup like this:
+1. compute the SimHash of each text (a 64-bit fingerprint)
+2. group into LSH buckets (banding) to find CANDIDATE pairs
+3. for each candidate pair, **verify the Hamming distance** (`<=6 bits`)
+4. an edge forms ONLY if the pair passes Hamming verification
+
+This is exact: two texts are linked if and only if their fingerprints differ by
+<=6 bits. The LSH bucket is only an acceleration (reducing pairs to check), not the
+final criterion.
+
+### Bipartite (bipartite.py): bucket co-membership
+
+The new engine does near-dup like this:
+1. compute the SimHash of each text
+2. for each of 4 bands, take a 16-bit slice as a TOKEN (`nd:band:bucket`)
+3. account -> list of bucket tokens; the B·Bᵀ projection links accounts sharing a
+   token
+
+Here there is **no Hamming verification**. Two accounts are linked if they landed
+in the same 16-bit bucket in any band. This is an APPROXIMATION of the exact
+near-dup relation: bucket co-membership implies Hamming closeness probably, but not
+deterministically.
+
+### The crux of the difference
+
+- **Pairwise**: a near-dup edge = proven closeness (Hamming <=6).
+- **Bipartite**: a near-dup edge = a shared LSH bucket (closeness probable,
+  unverified).
+
+Bipartite is a touch more GENEROUS in the near-dup channel: it admits pairs that
+share a bucket but have a Hamming distance of, say, 8-10 (falsely close within the
+16-bit band). Pairwise rejects such pairs at the verification step.
+
+---
+
+## 2. Why the difference touches ONLY noise, not signal
+
+This is the most important part and exactly what makes the approximation acceptable.
+
+The real coordinated cluster (top-ranked, 14 accounts) is bound by **multiple
+channels at once**: a shared domain (infra), reused phashes, a shared source
+(shared_source), tight co-retweet. These channels are IDENTICAL in both engines
+because they rest on exact tokens. A coordination cluster does not need the near-dup
+channel to hold - it holds on infra and shared_source, which are bit-identical.
+That is why rank-0 is the same down to the account.
+
+The noise cluster (rank-1) is another matter. I traced the accounts that differ:
 
 ```
-tylko pairwise:  acct_org_17, acct_org_33   (postow=2-3, retweetow=0, zrodel=0)
-tylko bipartite: acct_org_02                (postow=1,   retweetow=0, zrodel=0)
+pairwise only:  acct_org_17, acct_org_33   (posts=2-3, retweets=0, sources=0)
+bipartite only: acct_org_02                (posts=1,   retweets=0, sources=0)
 ```
 
-To są organiczne konta BEZ retweetów i BEZ współdzielonych źródeł. Nie mają
-żadnego mocnego kanału - łączą się z klastrem szumu WYŁĄCZNIE przez słaby sygnał
-treściowy (przypadkowa kolizja SimHash na krótkim tekście). To jest dokładnie
-region, gdzie aproksymacja kubełkowa vs weryfikacja Hamminga daje inne krawędzie:
-przy słabym, granicznym sygnale near-dup jedno konto wpada, drugie wypada,
-zależnie od tego, czy silnik weryfikuje Hamming czy ufa kubełkowi.
+These are organic accounts with NO retweets and NO shared sources. They have no
+strong channel - they attach to the noise cluster SOLELY through a weak content
+signal (an accidental SimHash collision on short text). This is exactly the region
+where the bucket approximation vs Hamming verification produces different edges: at
+a weak, borderline near-dup signal, one account is in and the other out, depending
+on whether the engine verifies Hamming or trusts the bucket.
 
-Mechanizm w jednym zdaniu: **różnica silników objawia się tylko tam, gdzie near-dup
-jest JEDYNYM łączącym sygnałem - czyli w organicznym szumie, nigdy w
-wielokanałowym klastrze koordynacji.**
-
----
-
-## 3. Dlaczego SimHash na krótkich tekstach potęguje efekt
-
-Dodatkowy czynnik, który to zaostrza (flagowany wcześniej jako osobny TODO).
-SimHash liczę na 3-gramach SŁOWNYCH. Krótki organiczny tweet (np. "Pogoda dzis
-dobra (347)") ma 3-4 słowa, czyli 1-2 trigramy. Przy tak małej liczbie cech:
-
-- odcisk SimHash jest zdominowany przez pojedyncze trigramy
-- dwa niepowiązane krótkie teksty mogą przypadkiem trafić w ten sam 16-bitowy
-  kubełek pasma (mała entropia -> więcej kolizji)
-- weryfikacja Hamminga (pairwise) częściowo to ratuje, bo sprawdza pełne 64 bity;
-  współczłonkostwo kubełka (bipartite) nie ma tej siatki bezpieczeństwa
-
-Stąd akurat organiczne konta o 1-2 postach są najbardziej podatne na rozjazd
-między silnikami. Gdyby teksty były dłuższe (jak narracje botnetu, 15-20 słów),
-odciski byłyby bogatsze i kolizje kubełkowe rzadsze - różnica by zniknęła.
+The mechanism in one sentence: **the engine difference appears only where near-dup
+is the ONLY linking signal - i.e. in organic noise, never in a multi-channel
+coordination cluster.**
 
 ---
 
-## 4. Konsekwencje i decyzja projektowa
+## 3. Why SimHash on short texts amplifies the effect
 
-### Co to znaczy w praktyce
+An extra factor that sharpens this (flagged earlier as a separate TODO). I compute
+SimHash on WORD 3-grams. A short organic tweet (e.g. "Weather today is fine (347)")
+has 3-4 words, i.e. 1-2 trigrams. With so few features:
 
-- **Recovery jest identyczny** (F1=0.963 oba silniki, ten sam FP `acct_bridge_01`),
-  bo metryka mierzy top-ranked klaster względem prawdy podstawowej, a ten jest
-  bit-identyczny.
-- Różnica żyje w klastrze szumu, który i tak jest odfiltrowany przez score (rank-1
-  ma score 20x niższy) i w realnym użyciu nie trafiłby do przeglądu człowieka.
-- Bipartyt jest odrobinę bardziej recall-hojny w near-dup (dopuszcza niezweryfikowane
-  pary kubełkowe), pairwise odrobinę bardziej precyzyjny. Oba w regionie, który
-  nie wpływa na decyzje.
+- the SimHash fingerprint is dominated by single trigrams
+- two unrelated short texts can accidentally land in the same 16-bit band bucket
+  (low entropy -> more collisions)
+- Hamming verification (pairwise) partly rescues this by checking the full 64 bits;
+  bucket co-membership (bipartite) has no such safety net
 
-### Trzy opcje
-
-**A. Zostawić jak jest (rekomendacja).** Różnica jest w szumie poniżej progu
-istotności, top-ranked identyczny, recovery identyczny. Koszt bit-identyczności
-nie kupuje nic, co zmienia decyzje operatora. Udokumentować aproksymację w
-docstringu near-dup (jest) i zamknąć temat.
-
-**B. Dodać weryfikację Hamminga do bipartytu.** Po projekcji B·Bᵀ, dla krawędzi
-z kanału near-dup, doliczyć filtr Hamminga na parach kandydatów. Przywraca
-bit-identyczność, ale wprowadza z powrotem pętlę po parach dla near-dup -
-częściowo cofa zysk wydajnościowy w tym jednym kanale. Sensowne TYLKO jeśli
-kiedyś near-dup stanie się jedynym dostępnym sygnałem (np. przeciwnik zabije
-wszystkie inne kanały), co dziś nie zachodzi.
-
-**C. Poprawić tokenizację near-dup (char-n-gramy).** Zamiast 3-gramów słownych,
-liczyć SimHash na char-n-gramach (np. 4-znakowych). Bogatszy odcisk na krótkich
-tekstach -> mniej kolizji kubełkowych -> różnica silników maleje sama, bez
-kosztu weryfikacji Hamminga. To adresuje PRZYCZYNĘ (uboga entropia krótkich
-tekstów), nie objaw. Najlepsza opcja, jeśli w ogóle ruszać temat - ale wciąż
-opcjonalna, bo problem jest w szumie.
-
-### Rekomendacja
-
-**A teraz, C przy następnym dotknięciu near-dup.** Bit-identyczność między
-silnikami nie jest celem samym w sobie - celem jest, żeby DECYZJE (który klaster
-trafia do przeglądu, jaka atrybucja) były niezależne od silnika. Ten warunek już
-jest spełniony: top-ranked i recovery są identyczne. Różnica w szumie to nie
-dług do spłaty, to własność aproksymacji, którą trzeba znać i udokumentować -
-co niniejszym jest zrobione.
+So it is precisely organic accounts with 1-2 posts that are most prone to diverge
+between engines. If the texts were longer (like botnet narratives, 15-20 words), the
+fingerprints would be richer and bucket collisions rarer - the difference would
+vanish.
 
 ---
 
-## 5. Metawniosek (proces, nie kod)
+## 4. Consequences and the design decision
 
-Pierwotna wątpliwość była poprawnym instynktem ("silniki dają różne liczby") przy
-błędnej diagnozie ("różne top-klastry przez tokenizację"). Prawdziwa przyczyna
-liczb była prozaiczna - bug raportowania mylący cluster_id z rankingiem - a realna
-różnica silników leży gdzie indziej i jest łagodniejsza, niż sugerowałem. Lekcja:
-**gdy dwie ścieżki dają różne liczby, najpierw sprawdź, czy porównujesz te same
-obiekty, ZANIM wyjaśnisz różnicę mechanizmem.** Zacząłem od mechanizmu (tokenizacja)
-i miałem rację co do jego istnienia, ale przypisałem mu skutek, który w
-rzeczywistości pochodził z bug-a etykietowania. Prześledzenie do konkretnego konta
-(`acct_org_02` vs `acct_org_17/33`) rozstrzygnęło to, czego teoria sama nie
-rozstrzygnęła.
+### What it means in practice
+
+- **Recovery is identical** (F1=0.963 both engines, the same FP `acct_bridge_01`),
+  because the metric measures the top-ranked cluster against ground truth, and that
+  one is bit-identical.
+- The difference lives in a noise cluster that is filtered out by score anyway
+  (rank-1 has a score 20x lower) and in real use would not reach human review.
+- Bipartite is a touch more recall-generous in near-dup (it admits unverified
+  bucket pairs), pairwise a touch more precise. Both in a region that does not
+  affect decisions.
+
+### Three options
+
+**A. Leave it as is (recommendation).** The difference is in noise below the
+significance threshold, top-ranked identical, recovery identical. The cost of
+bit-identity buys nothing that changes an operator's decisions. Document the
+approximation in the near-dup docstring (done) and close the topic.
+
+**B. Add Hamming verification to bipartite.** After the B·Bᵀ projection, for
+near-dup edges, add a Hamming filter on candidate pairs. Restores bit-identity but
+reintroduces a per-pair loop for near-dup - partly undoing the performance gain in
+that one channel. Sensible ONLY if near-dup ever becomes the only available signal
+(e.g. the adversary kills all other channels), which does not happen today.
+
+**C. Improve the near-dup tokenization (char-n-grams).** Instead of word 3-grams,
+compute SimHash on char-n-grams (e.g. 4-char). A richer fingerprint on short texts
+-> fewer bucket collisions -> the engine difference shrinks on its own, without the
+cost of Hamming verification. This addresses the CAUSE (poor entropy of short
+texts), not the symptom. The best option if touching the topic at all - but still
+optional, because the problem is in noise.
+
+### Recommendation
+
+**A now, C the next time near-dup is touched.** Bit-identity between engines is not
+a goal in itself - the goal is for DECISIONS (which cluster reaches review, what
+attribution) to be engine-independent. That condition already holds: top-ranked and
+recovery are identical. The difference in noise is not a debt to pay off, it is a
+property of the approximation that must be known and documented - which this hereby
+does.
+
+---
+
+## 5. Meta-lesson (process, not code)
+
+The original reservation was a correct instinct ("the engines produce different
+numbers") with a wrong diagnosis ("different top clusters via tokenization"). The
+real cause of the numbers was prosaic - a reporting bug confusing cluster_id with
+rank - and the real engine difference lies elsewhere and is milder than I suggested.
+Lesson: **when two paths produce different numbers, first check whether you are
+comparing the same objects, BEFORE you explain the difference with a mechanism.** I
+started from the mechanism (tokenization) and was right that it exists, but assigned
+it an effect that actually came from a labeling bug. Tracing down to the specific
+account (`acct_org_02` vs `acct_org_17/33`) settled what theory alone could not.
