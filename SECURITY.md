@@ -10,7 +10,7 @@ if it did.
 ## What "a detected cluster" means
 
 A cluster is a **suspicion of coordination**, not proof of intent, inauthenticity,
-or malice. Coordination is produced by influence operations — and also by
+or malice. Coordination is produced by influence operations - and also by
 newsrooms, activist networks, fan communities, and ad campaigns. Treat output as a
 lead for human review, never as a verdict.
 
