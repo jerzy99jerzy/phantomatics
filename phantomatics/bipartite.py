@@ -62,6 +62,7 @@ class Bipartite:
 def _incidence(
     account_tokens: dict[str, list[str]],
     idf_floor_k: int = 1,
+    token_weight: dict[str, float] | None = None,
 ) -> tuple[list[str], list[str], sp.csr_matrix, dict[str, int]]:
     """Build IDF-weighted incidence from {account: [tokens]}.
 
@@ -69,6 +70,12 @@ def _incidence(
     token in many accounts gets a small-but-nonzero weight, so mid-size
     coordination survives (unlike the old cap=25 which erased it). Tokens in a
     single account carry no coordination signal and are dropped.
+
+    token_weight (optional) is a per-token multiplier applied on top of the IDF,
+    defaulting to 1.0 for any token not present. It is the hook the Sprint 10
+    co-retweet timing null uses to discount tokens of heavy-tailed (organic-viral)
+    targets without touching any other channel - a token absent from the map keeps
+    its plain IDF, so passing None reproduces the pre-Sprint-10 incidence exactly.
     """
     # token -> distinct account count (popularity)
     pop: dict[str, int] = {}
@@ -89,6 +96,8 @@ def _incidence(
             if j is None:
                 continue
             idf = 1.0 / math.log2(1 + pop[t])
+            if token_weight is not None:
+                idf *= token_weight.get(t, 1.0)
             rows.append(i)
             cols.append(j)
             data.append(idf)
@@ -205,7 +214,34 @@ TOKENIZERS = {
 }
 
 
-def build_bipartite(con: duckdb.DuckDBPyConnection, channel: str, **kw) -> Bipartite:
+def build_bipartite(
+    con: duckdb.DuckDBPyConnection,
+    channel: str,
+    timing_null: bool = False,
+    **kw,
+) -> Bipartite:
+    """Build the IDF-weighted account×token incidence for one channel.
+
+    timing_null (Sprint 10) applies only to temporal_coretweet: it discounts the
+    tokens of heavy-tailed (organic-viral) targets via nullmodel.coretweet_target_weights.
+    Every other channel ignores the flag, so the change is localized to the one
+    channel whose fixed window is fooled by viral bursts.
+    """
     account_tokens = TOKENIZERS[channel](con, **kw)
-    accounts, tokens, B, acct_index = _incidence(account_tokens)
+
+    token_weight = None
+    if timing_null and channel == "temporal_coretweet":
+        from .nullmodel import coretweet_target_weights
+        window_s = kw.get("window_s", 60)
+        target_factor = coretweet_target_weights(con, window_s)
+        # tokens are "ct:{target}:{bucket}" -> map each to its target's factor
+        token_weight = {}
+        for toks in account_tokens.values():
+            for t in toks:
+                if t in token_weight:
+                    continue
+                target = t[3:].rsplit(":", 1)[0]  # strip "ct:" prefix and ":bucket" suffix
+                token_weight[t] = target_factor.get(target, 1.0)
+
+    accounts, tokens, B, acct_index = _incidence(account_tokens, token_weight=token_weight)
     return Bipartite(channel=channel, accounts=accounts, tokens=tokens, B=B, acct_index=acct_index)

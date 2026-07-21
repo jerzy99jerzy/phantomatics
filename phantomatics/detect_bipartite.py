@@ -18,6 +18,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from .bipartite import Bipartite, build_bipartite
+from .nullmodel import surprise_project
 from .scoring import CHANNELS
 # CHANNEL_WEIGHTS re-exported on purpose: the engine-equivalence test asserts
 # both engines point at the SAME weight object in scoring.py (identity, not equality).
@@ -40,14 +41,16 @@ class Cluster:
     notes: list[str] = field(default_factory=list)
 
 
-def _normalize_sparse(A: sp.csr_matrix) -> sp.csr_matrix:
-    """Max-scale nonzero entries to [0,1] (matches detect.py per-channel norm)."""
-    if A.nnz == 0:
+def _scale_by_ref(A: sp.csr_matrix, ref: float) -> sp.csr_matrix:
+    """Scale nonzero entries by a FIXED reference (the uncorrected projection max),
+    not by A's own max. Preserves the surprise magnitude across the null correction
+    (see nullmodel.surprise_project). At gamma=0, A is the raw projection and ref is
+    its own max, so this reduces to plain per-channel max-normalization to [0,1] -
+    exactly the pre-Sprint-10 behaviour, so the legacy path is unchanged."""
+    if A.nnz == 0 or ref <= 0:
         return A
-    mx = A.data.max()
-    if mx > 0:
-        A = A.copy()
-        A.data = A.data / mx
+    A = A.copy()
+    A.data = A.data / ref
     return A
 
 
@@ -58,16 +61,48 @@ def detect_clusters_bipartite(
     min_cluster_size: int = 3,
     seed: int = 1,
     profile: str = "full_api",
+    null_gamma: float = 0.25,
+    timing_null: bool = False,
 ) -> tuple[list[Cluster], ig.Graph, dict[str, Bipartite]]:
+    """Detect coordination clusters on the bipartite core.
+
+    Sprint 10 null model (popularity is the null hypothesis, not a signal):
+      null_gamma   - configuration-model surprise strength on every channel
+                     projection (see nullmodel.surprise_project). 0.0 recovers the
+                     pre-Sprint-10 engine bit-for-bit; 1.0 removes the exact chance
+                     expectation. Default 0.25 is the CALIBRATED ceiling: it is the
+                     largest value that leaves naive/adversarial F1 and Doppelganger
+                     recall unchanged (Doppelganger recall breaks at gamma>=0.30 on
+                     the fixture) while measurably cutting the viral-world false-
+                     positive score. This is what stops a viral topic's high-activity
+                     accounts from forming a spurious dense cluster.
+      timing_null  - per-target co-retweet timing discount (heavy-tailed organic
+                     virality vs compressed coordination), temporal_coretweet only.
+                     Default OFF: measured a net-negative effect on the aggregate
+                     viral false-positive score (it helps its target heavy-tail
+                     sub-cluster in isolation but, by perturbing the co-retweet
+                     channel, shifts the Leiden partition so the top spurious score
+                     rises). Kept opt-in, like the Sprint 9 char-n-gram result - a
+                     measured mechanism that did not earn a default, not deleted so
+                     the measurement stays reproducible.
+
+    Legacy engine (pre-Sprint-10, bit-for-bit): null_gamma=0.0, timing_null=False.
+    """
     channel_weights, mass_knee = resolve_profile(profile)
-    # 1. per-channel bipartite + normalized projection
+    # 1. per-channel bipartite + surprise-corrected, normalized projection
     bips: dict[str, Bipartite] = {}
     projections: dict[str, sp.csr_matrix] = {}
     all_accounts: set[str] = set()
     for ch in CHANNELS:
-        bp = build_bipartite(con, ch, window_s=coretweet_window_s)
+        bp = build_bipartite(con, ch, window_s=coretweet_window_s, timing_null=timing_null)
         bips[ch] = bp
-        projections[ch] = _normalize_sparse(bp.project())
+        # surprise_project subtracts the co-occurrence expected under independence and
+        # returns the UNCORRECTED max as the normalization reference. Normalizing by
+        # that ref (not by the corrected matrix's own max) is what keeps the surplus on
+        # the raw scale; self-max-normalization would re-inflate the survivors and undo
+        # the null. gamma=0 -> A*==raw and ref==raw.max, reproducing the old max-norm.
+        A_star, ref = surprise_project(bp.B, gamma=null_gamma)
+        projections[ch] = _scale_by_ref(A_star, ref)
         all_accounts.update(bp.accounts)
 
     accounts = sorted(all_accounts)

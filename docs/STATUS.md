@@ -5,11 +5,12 @@ question from aspiration, not measurement - this project has no defined end,
 because it is an open-ended research tool. Below is what is closed and what is
 genuinely open, extracted from the sprint documents.
 
-## Closed (9 sprints, version 0.9.0)
+## Closed (10 sprints, version 0.10.0)
 
 | area | state |
 |---|---|
 | Coordination detection | 6 channels, bipartite core (sparse account×token, A = B·Bᵀ) |
+| Statistical null model | configuration-model surprise on every channel (account marginal, generalizes IDF); co-retweet timing null opt-in. Default gamma 0.25 (calibrated ceiling): no recovery regression, viral false-positive score cut ~20%, IRA recovery preserved |
 | L3 roles | origin / amplifier / bridge / target from retweet flow |
 | Meta-cluster | source-level coordination (defeats source-distribution evasion) |
 | Real IRA data | FiveThirtyEight adapter, recovery validation |
@@ -25,7 +26,7 @@ genuinely open, extracted from the sprint documents.
 |---|---|---|
 | Profile weight calibration | [scaffolding] | a dataset with a live shared_source |
 | Real Doppelganger data | [design/synthetic] | access to a domain list (Qurium/EU DisinfoLab) |
-| Token popularity threshold | [open] | not calibratable on a 50-account synthetic set |
+| ~~Token popularity threshold~~ | [closed, Sprint 10] | replaced by a continuous null model: popularity is subtracted as an expectation, not gated by a hard threshold |
 
 The first two are blocked on **data access**, not on work. The rest are
 improvements with no forced end.

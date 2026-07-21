@@ -70,6 +70,10 @@ def cmd_fixture(args):
         dp, dt = fixture.write_doppelganger(args.out, seed=23)
         print(f"doppelganger:    {dp}")
         print(f"ground truth:    {dt}")
+    if getattr(args, "viral", False):
+        vp, vt = fixture.write_viral(args.out, seed=101)
+        print(f"viral-organic:   {vp}")
+        print(f"ground truth:    {vt}  (empty positive set: every cluster is a false positive)")
 
 
 def cmd_meta(args):
@@ -136,6 +140,7 @@ def cmd_detect(args):
         con, coretweet_window_s=args.window,
         min_edge_weight=args.min_edge, min_cluster_size=args.min_size,
         profile=args.profile,
+        null_gamma=args.null_gamma, timing_null=args.timing_null,
     )
     # channel signal counts straight from the bipartite matrices (no separate
     # pairwise pass): nnz of each channel's incidence is its raw signal volume.
@@ -150,6 +155,8 @@ def cmd_detect(args):
             "coretweet_window_s": args.window,
             "min_edge_weight": args.min_edge,
             "min_cluster_size": args.min_size,
+            "null_gamma": args.null_gamma,
+            "timing_null": args.timing_null,
             "channel_weights": scoring.WEIGHT_PROFILES[args.profile],
         },
         "input": {"posts": n_posts, "authors": n_authors},           # measured
@@ -251,6 +258,8 @@ def main():
                    help="one actor, several parallel narratives (tests sub-cluster splitting)")
     f.add_argument("--doppelganger", action="store_true",
                    help="infra-centric operation, synthetic from documented Doppelganger TTPs")
+    f.add_argument("--viral", action="store_true",
+                   help="viral-organic world: NO coordination, only a trend (null-model false-positive test)")
     f.set_defaults(func=cmd_fixture)
 
     d = sub.add_parser("detect", help="run coordination detection on a Parquet snapshot")
@@ -262,6 +271,10 @@ def main():
     d.add_argument("--min-size", type=int, default=3)
     d.add_argument("--profile", choices=["full_api", "public_dump"], default="full_api",
                    help="source weight profile: full_api (RT+URLs intact) or public_dump (RT structure stripped)")
+    d.add_argument("--null-gamma", type=float, default=0.25, dest="null_gamma",
+                   help="configuration-model surprise strength (0 = legacy engine; 0.25 = calibrated default)")
+    d.add_argument("--timing-null", action="store_true", dest="timing_null",
+                   help="opt-in co-retweet timing null (measured net-negative on aggregate FP; off by default)")
     d.set_defaults(func=cmd_detect)
 
     mt = sub.add_parser("meta", help="origin-level meta-cluster detection (Sprint 4)")

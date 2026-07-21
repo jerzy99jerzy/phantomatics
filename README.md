@@ -4,7 +4,7 @@ Coordinated inauthentic behaviour (CIB) detection for social-media data. Finds
 **which accounts act as one organism**, keeps that strictly separate from **who
 is behind them**, and tests itself against an adversary that adapts.
 
-> Name after Stanisław Lem's *Summa Technologiae* — *fantomatyka*: engineered
+> Name after Stanisław Lem's *Summa Technologiae* - *fantomatyka*: engineered
 > realities indistinguishable from the real thing.
 
 [![CI](https://github.com/jerzy99jerzy/phantomatics/actions/workflows/ci.yml/badge.svg)](https://github.com/jerzy99jerzy/phantomatics/actions/workflows/ci.yml)
@@ -18,8 +18,8 @@ are coordinating?* It does this by fusing five independent signals (shared
 sources, shared infrastructure, reused media, near-duplicate text, tight
 co-retweet timing) into a weighted graph and detecting dense communities.
 
-It **does not** tell you who runs those accounts. That step — attribution to a
-named actor — is the epistemically weakest and most consequential part of this
+It **does not** tell you who runs those accounts. That step - attribution to a
+named actor - is the epistemically weakest and most consequential part of this
 problem: a false "foreign agent" label attached to a real person is real harm and,
 in the EU, real liability. So attribution is **never automated** here. The system
 produces *coordination suspicion* with an explicit confidence and evidence trail,
@@ -36,7 +36,7 @@ investigative work (DFRLab, EU DisinfoLab, Graphika). It is meant for research,
 threat intelligence, and platform-integrity work.
 
 - It detects *coordination*, which is not the same as *inauthenticity* or *malice*
-  — legitimate newsrooms, activist networks, and ad campaigns also coordinate.
+  - legitimate newsrooms, activist networks, and ad campaigns also coordinate.
   A detected cluster is a lead, not a verdict.
 - Do not use its output to publicly accuse, deplatform, or target individuals
   without human review and corroborating evidence.
@@ -44,7 +44,7 @@ threat intelligence, and platform-integrity work.
   EU, GDPR applies to personal data even when public; a narrow research/legitimate-
   interest basis is required).
 - The bundled data is **fully synthetic**. Handles, domains (e.g. the fake
-  typosquat `wiadomosci-p0lska.info`), and narratives are generated — none are real
+  typosquat `wiadomosci-p0lska.info`), and narratives are generated - none are real
   indicators of compromise.
 
 ## Install
@@ -90,8 +90,8 @@ phantomatics detect --snapshot data/events.parquet --out reports
 `ingest` prints a **channel-availability report**: real dumps are lossy (no
 perceptual hashes, retweet structure stripped, URLs shortened), so several
 channels go dark and recovery must be read with that in mind. Confronting this
-dataset is what added the `content_hashtag` channel — hashtags survive export when
-retweet structure does not — and taught the project that a single attributed actor
+dataset is what added the `content_hashtag` channel - hashtags survive export when
+retweet structure does not - and taught the project that a single attributed actor
 is *multi-narrative*, so clean recovery means splitting it into sub-operations, not
 recovering one monolith. See [`docs/SPRINT6_REAL_DATA.md`](docs/SPRINT6_REAL_DATA.md).
 
@@ -100,7 +100,7 @@ recovering one monolith. See [`docs/SPRINT6_REAL_DATA.md`](docs/SPRINT6_REAL_DAT
 Every channel is expressed as a sparse **account × token** incidence matrix `B`
 (token = a shared domain, source, media hash, text bucket, or co-retweet window),
 IDF-weighted so rare shared tokens count more than popular ones. The coordination
-graph is the sparse projection `A = B·Bᵀ` — no O(k²) pairwise materialization,
+graph is the sparse projection `A = B·Bᵀ` - no O(k²) pairwise materialization,
 which also removes a denial-of-service vector against the detector itself. Leiden
 finds communities; each is scored by `density × corroboration × mass`, where the
 three factors block three distinct attacks (single-channel adaptation, detector
@@ -125,16 +125,25 @@ each with explicit ground truth:
 | multi-origin | distributed sources (shared-source defeated) | meta F1 = 1.00 |
 | multi-narrative | one actor, several parallel narratives | clean sub-cluster split |
 | doppelganger* | infra-centric op (typosquat domains + recycled assets) | F1 = 0.97 |
+| viral-organic | a trend, NOT coordination (every cluster is a false positive) | FP score cut ~20% by the null model, no recovery regression |
 
-\* Doppelganger world is synthetic, built from documented TTPs — not real IOCs. It
+\* Doppelganger world is synthetic, built from documented TTPs - not real IOCs. It
 mirrors the IRA channel profile: infra + phash dominate, hashtags near-zero,
 proving the channel architecture generalizes across threat models. A `--profile`
 flag (`full_api` / `public_dump`) re-weights channels per source, since a public
 dump strips retweet structure that a full API feed keeps.
 
+The viral-organic world is the null-model target (Sprint 10): popularity is the
+null hypothesis, not a signal. A configuration-model correction subtracts the
+co-occurrence expected from account activity and token popularity, so a trending
+hashtag shared by a crowd stops manufacturing a spurious cluster. It generalizes
+the existing IDF rare-signal weighting (IDF corrects the token marginal, the null
+adds the account marginal) and leaves real coordination recovery untouched. See
+[`docs/SPRINT10_NULL_MODEL.md`](docs/SPRINT10_NULL_MODEL.md).
+
 The adversarial world is a first-class citizen, not an afterthought: it is what
 actually validated the channel weights. On the naive world alone, "infra holds
-longest" looked true; under adaptation it was false — *shared* infra holds, but
+longest" looked true; under adaptation it was false - *shared* infra holds, but
 domain rotation is cheap. That reversal is why `shared_source` is weighted highest.
 
 ## Project layout
@@ -165,7 +174,7 @@ Alpha. All validation is on synthetic fixtures. The honest expectation for a rea
 feed: **lower recall** (public ground-truth is a survivorship-biased sample of
 operators who already got caught) and **lower precision** (richer organic noise).
 Wiring real datasets (Twitter/X IO archives, Doppelganger domain lists) for
-offline validation is the next step and will likely break something — that is the
+offline validation is the next step and will likely break something - that is the
 point of doing it.
 
 Design notes, code review, and the engine-equivalence analysis are in

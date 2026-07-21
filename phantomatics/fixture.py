@@ -279,6 +279,146 @@ def build_world(seed: int = 42, anchor: datetime | None = None, adversarial: boo
     return rows, ground_truth
 
 
+def build_viral_world(seed: int = 101, anchor: datetime | None = None):
+    """A world with NO coordination, only organic virality - the Sprint 10 null-model
+    target. Its whole job is to make a naive co-occurrence detector fire on a trend
+    and to prove the null model suppresses it.
+
+    Ground truth is deliberately EMPTY (cluster_accounts=[]): every cluster the
+    detector reports here is a false positive. The world plants three organic traps,
+    each aimed at a distinct leak in pure co-occurrence:
+
+      1. Popular hashtag  - one breaking-news hashtag used by ~30 independent
+         accounts. IDF discounts the token, but hyperactive accounts that touch it
+         AND the popular domain leak through IDF alone (the account-marginal the
+         configuration null closes).
+      2. Popular domain   - one legitimate news domain shared by ~30 accounts, same
+         mechanism.
+      3. Two viral targets - a genuinely popular post retweeted by a crowd:
+           (a) COMPRESSED burst: ~22 accounts retweet within ~40s (span < window).
+               A fixed-window co-retweet channel sees a clique. Timing cannot
+               separate this from coordination (both are compressed) - only the
+               configuration null (popular target token + high-activity accounts)
+               suppresses it.
+           (b) HEAVY-TAILED topic: ~26 accounts retweet a target spread over ~35min
+               (a burst then a long tail). Two accounts sharing one fixed window
+               there is an accidental slice of a long organic process - this is the
+               timing null's job.
+
+    A handful of hyperactive "news-junkie" accounts touch several traps at once;
+    these are the accounts that co-occur with everyone from sheer volume and form
+    the spurious dense core under IDF-only weighting.
+    """
+    r = _rng(seed)
+    if anchor is None:
+        anchor = datetime.now(timezone.utc) - timedelta(days=2)
+
+    VIRAL_HASHTAG = "wydarzeniednia"
+    VIRAL_DOMAIN = "tvn24.pl"
+
+    accounts = [{"id": f"acct_org_{i:03d}", "handle": f"user_{i:03d}"} for i in range(1, 61)]
+    # a few high-activity accounts touch many traps - the IDF-only leak
+    heavy = accounts[:8]
+
+    rows = []
+    pid = 0
+
+    def new_id():
+        nonlocal pid
+        pid += 1
+        return f"v{pid:05d}"
+
+    def post(acct, ts, text, domains=None, phashes=None, is_rt=False, rt_pid=None, rt_aid=None):
+        rows.append(dict(
+            post_id=new_id(), author_id=acct["id"], author_handle=acct["handle"],
+            created_at=ts, text=text, is_retweet=is_rt,
+            retweeted_post_id=rt_pid, retweeted_author_id=rt_aid,
+            domains=domains or [], media_phashes=phashes or [], lang="pl", source="synthetic",
+        ))
+
+    # --- baseline organic chatter: unique texts, mixed popular domains, no overlap ---
+    for acct in accounts:
+        for _ in range(r.randint(1, 3)):
+            ts = anchor + timedelta(minutes=r.randint(0, 60 * 40))
+            doms = [r.choice(ORGANIC_DOMAINS)] if r.random() < 0.5 else []
+            post(acct, ts, r.choice(ORGANIC_TEXTS) + f" ({r.randint(100, 999)})", domains=doms)
+
+    # --- Trap 1+2: popular hashtag + popular domain, ~30 independent accounts each ---
+    hashtag_users = r.sample(accounts, 30)
+    for acct in hashtag_users:
+        ts = anchor + timedelta(minutes=r.randint(0, 60 * 30))
+        post(acct, ts, f"No to sie zaczelo #{VIRAL_HASHTAG} {r.randint(1000,9999)}")
+    domain_users = r.sample(accounts, 30)
+    for acct in domain_users:
+        ts = anchor + timedelta(minutes=r.randint(0, 60 * 30))
+        post(acct, ts, r.choice(ORGANIC_TEXTS) + f" via portal [{r.randint(1000,9999)}]",
+             domains=[VIRAL_DOMAIN])
+    # heavy accounts touch both traps AND retweet the viral posts below
+    for acct in heavy:
+        ts = anchor + timedelta(minutes=r.randint(0, 60 * 30))
+        post(acct, ts, f"gorace #{VIRAL_HASHTAG} {r.randint(1000,9999)}", domains=[VIRAL_DOMAIN])
+
+    # --- Trap 3a: COMPRESSED viral burst (span < window) ---
+    src_a = {"id": "acct_viral_src_a", "handle": "portal_newsowy"}
+    burst_target = new_id()
+    post(src_a, anchor + timedelta(minutes=5),
+         f"PILNE: duze wydarzenie w centrum miasta #{VIRAL_HASHTAG}", domains=[VIRAL_DOMAIN])
+    burst_rt = r.sample(accounts, 22)
+    t_burst = anchor + timedelta(minutes=5, seconds=8)
+    for acct in burst_rt:
+        rt_ts = t_burst + timedelta(seconds=r.randint(0, 40))  # all within ~40s < 60s window
+        post(acct, rt_ts, f"RT @{src_a['handle']}: PILNE: duze wydarzenie",
+             is_rt=True, rt_pid=burst_target, rt_aid=src_a["id"])
+
+    # --- Trap 3b: HEAVY-TAILED viral topic (burst then long tail, span >> window) ---
+    src_b = {"id": "acct_viral_src_b", "handle": "znany_dziennikarz"}
+    tail_target = new_id()
+    post(src_b, anchor + timedelta(minutes=20),
+         f"Watek: co naprawde sie wydarzylo #{VIRAL_HASHTAG}", domains=[VIRAL_DOMAIN])
+    tail_rt = r.sample(accounts, 26)
+    t_tail0 = anchor + timedelta(minutes=20, seconds=30)
+    for i, acct in enumerate(tail_rt):
+        # front-loaded burst then a long trickle: spread across ~35 minutes
+        offset = int((i / len(tail_rt)) ** 2 * 35 * 60) + r.randint(0, 30)
+        post(acct, t_tail0 + timedelta(seconds=offset),
+             f"RT @{src_b['handle']}: Watek: co naprawde sie wydarzylo",
+             is_rt=True, rt_pid=tail_target, rt_aid=src_b["id"])
+
+    ground_truth = {
+        "cluster_accounts": [],   # NO coordination - every reported cluster is a false positive
+        "world": "viral_organic",
+        "provenance": "SYNTHETIC viral-organic world; NOT real data, contains NO coordinated actor.",
+        "traps": {
+            "popular_hashtag": VIRAL_HASHTAG,
+            "popular_domain": VIRAL_DOMAIN,
+            "compressed_burst_target": burst_target,
+            "heavy_tail_target": tail_target,
+        },
+    }
+    return rows, ground_truth
+
+
+def write_viral(out_dir: str, seed: int = 101) -> tuple[str, str]:
+    """Write the viral-organic world to Parquet + a ground_truth.json with an
+    empty positive set (FP-only evaluation)."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    rows, truth = build_viral_world(seed=seed)
+    table = pa.Table.from_pylist(rows, schema=EVENT_SCHEMA)
+
+    parquet_path = out / "events_viral.parquet"
+    tmp = parquet_path.with_suffix(".parquet.tmp")
+    pq.write_table(table, tmp)           # atomic write: tmp + rename
+    tmp.replace(parquet_path)
+
+    truth_path = out / "ground_truth_viral.json"
+    tmp_t = truth_path.with_suffix(".json.tmp")
+    tmp_t.write_text(json.dumps(truth, indent=2))
+    tmp_t.replace(truth_path)
+
+    return str(parquet_path), str(truth_path)
+
+
 def build_multi_origin_world(seed: int = 7, anchor: datetime | None = None,
                              n_origins: int = 5, amps_per_origin: int = 6):
     """Source-distribution evasion world (Sprint 4 target).
