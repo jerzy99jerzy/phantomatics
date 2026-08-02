@@ -146,7 +146,35 @@ flowchart TD
     REPORT --> HUMAN["Analyst hypotheses into human review<br/>attribution is NEVER automated"]
 ```
 
-Full detail: [`docs/MECHANISMS.md`](docs/MECHANISMS.md).
+**Diagram index.** Each block above maps to a section in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (the component / data-flow view).
+The deep math for a block lives in [`docs/MECHANISMS.md`](docs/MECHANISMS.md),
+linked from each section.
+
+| block | what it is |
+|---|---|
+| Real dataset + `adapter (ira.py)` | [Real dataset and IRA adapter](docs/ARCHITECTURE.md#real-dataset-and-ira-adapter) - translate the public IRA CSV into `EVENT_SCHEMA`; print channel-availability |
+| Synthetic worlds (`fixture.py`) | [Synthetic worlds](docs/ARCHITECTURE.md#synthetic-worlds) - generate the six fully synthetic worlds + ground truth (default input) |
+| `events.parquet` | [Event snapshot](docs/ARCHITECTURE.md#event-snapshot-eventsparquet) - the normalized snapshot; the vendor-agnostic boundary the rest is blind to |
+| `posts view` (DuckDB relation API) | [Load](docs/ARCHITECTURE.md#s2---load-the-posts-view-duckdb-relation-api) - path travels as data, not SQL text; single read boundary |
+| `shared_source w=4.0` | [Evidence channels](docs/ARCHITECTURE.md#s3---evidence-channels-account-x-token-incidence-b) - same amplified source; highest adaptation resistance |
+| `infra_domain w=2.5` | [Evidence channels](docs/ARCHITECTURE.md#s3---evidence-channels-account-x-token-incidence-b) - shared domain; high but domain rotation is cheap |
+| `content_phash w=2.0` | [Evidence channels](docs/ARCHITECTURE.md#s3---evidence-channels-account-x-token-incidence-b) - reused media by perceptual hash |
+| `content_neardup w=2.0` | [Evidence channels](docs/ARCHITECTURE.md#s3---evidence-channels-account-x-token-incidence-b) - near-identical text (SimHash + LSH) |
+| `content_hashtag w=2.0` | [Evidence channels](docs/ARCHITECTURE.md#s3---evidence-channels-account-x-token-incidence-b) - shared hashtag; survives export when RT structure does not |
+| `temporal_coretweet w=1.0` | [Evidence channels](docs/ARCHITECTURE.md#s3---evidence-channels-account-x-token-incidence-b) - co-retweet window; lowest resistance, jitter breaks it |
+| Surprise-corrected projection (`nullmodel.py`) | [Null model](docs/ARCHITECTURE.md#s4---surprise-corrected-projection-null-model) - subtract chance co-occurrence; popularity is the null hypothesis |
+| Fuse channels (per `--profile`) | [Channel fusion](docs/ARCHITECTURE.md#s5---channel-fusion) - weighted sum on a shared account index into one sparse graph |
+| Prune edges | [Edge pruning](docs/ARCHITECTURE.md#s6---edge-pruning) - drop edges below `min_edge_weight`, drop isolates |
+| Leiden community detection | [Leiden](docs/ARCHITECTURE.md#s7---leiden-community-detection) - modularity partition with guaranteed connectivity |
+| Score each community | [Cluster scoring](docs/ARCHITECTURE.md#s8---cluster-scoring) - `density · corroboration · mass`; each factor blocks one attack |
+| Ranked candidate clusters | [Ranked clusters](docs/ARCHITECTURE.md#ranked-candidate-clusters) - the account-level output; coordination decision is made here |
+| L3 roles (`roles.py`) | [Role layer](docs/ARCHITECTURE.md#role-layer-l3) - direction from retweet flow: origin / amplifier / bridge / reach_out |
+| Meta layer (`meta.py`) | [Meta layer](docs/ARCHITECTURE.md#meta-layer-origin-x-narrative) - `origin x narrative` projection one level up; distributed-source evasion |
+| `detection_report.json` | [Detection report](docs/ARCHITECTURE.md#detection-report) - atomic, provenance-labelled; never emits an attribution claim |
+| Analyst hypotheses / human review | [Human review](docs/ARCHITECTURE.md#analyst-hypotheses-human-review) - attribution is NEVER automated; last leap handed to a human |
+
+Component view: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Mechanisms and math: [`docs/MECHANISMS.md`](docs/MECHANISMS.md).
 
 ## Adversary-adaptation testing
 
@@ -201,6 +229,8 @@ phantomatics/        the package
 tests/               end-to-end smoke tests (run through the CLI)
 tools/               sweep_roles.py (threshold calibration)
 docs/                design notes and analysis
+  ARCHITECTURE.md    per-block data-flow reference (the pipeline diagram legend)
+  MECHANISMS.md      why the math is that math
 ```
 
 ## Status and limitations
