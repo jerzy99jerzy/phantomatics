@@ -20,7 +20,7 @@ co-retweet timing) into a weighted graph and detecting dense communities.
 
 It **does not** tell you who runs those accounts. That step - attribution to a
 named actor - is the epistemically weakest and most consequential part of this
-problem: a false "foreign agent" label attached to a real person is real harm and,
+problem: a false "advanced organized operator" label attached to a real person is real harm and,
 in the EU, real liability. So attribution is **never automated** here. The system
 produces *coordination suspicion* with an explicit confidence and evidence trail,
 and hands the final leap to a human.
@@ -110,6 +110,41 @@ crosses into authentic reach), **target**. When an adversary distributes the
 narrative across many sources to defeat the shared-source signal, the same
 projection one level up (**origin × narrative**) recovers the coordination, because
 the narrative is the payload and cannot be rotated.
+
+**Pipeline (`detect`):**
+
+```mermaid
+flowchart TD
+    subgraph IN["Input: vendor-agnostic Parquet (EVENT_SCHEMA)"]
+        RAW["Real dataset<br/>e.g. IRA CSV"] -->|"adapter (ira.py)"| SNAP["events.parquet<br/>author / post / domains / media_phashes / ..."]
+        FIX["Synthetic worlds<br/>(fixture.py)"] --> SNAP
+    end
+
+    SNAP -->|"DuckDB relation API (path as data, not SQL string)"| POSTS[("posts view")]
+
+    subgraph CH["6 evidence channels: account x token incidence B, IDF-weighted"]
+        POSTS --> C1["shared_source  w=4.0"]
+        POSTS --> C2["infra_domain  w=2.5"]
+        POSTS --> C3["content_phash  w=2.0"]
+        POSTS --> C4["content_neardup  w=2.0"]
+        POSTS --> C5["content_hashtag  w=2.0"]
+        POSTS --> C6["temporal_coretweet  w=1.0"]
+    end
+
+    C1 & C2 & C3 & C4 & C5 & C6 --> PROJ["Surprise-corrected projection (nullmodel.py)<br/>A* = (B·Bᵀ) minus chance expectation gamma·s_i·s_j·k<br/>popularity is the null hypothesis, not a signal"]
+    PROJ --> FUSE["Fuse channels: weighted sum on a shared<br/>account index into one sparse graph (per --profile)"]
+    FUSE --> PRUNE["Prune edges below min_edge_weight"]
+    PRUNE --> LEIDEN["Leiden community detection<br/>igraph + leidenalg"]
+    LEIDEN --> SCORE["Score each community<br/>density x corroboration x mass"]
+    SCORE --> RANK["Ranked candidate clusters"]
+
+    RANK --> ROLES["L3 roles from directed retweet flow (roles.py)<br/>origin / amplifier / bridge / reach_out"]
+    RANK -.->|"distributed-source evasion"| META["Meta layer (meta.py)<br/>origin x narrative projection one level up"]
+    RANK --> REPORT["detection_report.json<br/>atomic write, provenance-labelled"]
+    ROLES --> REPORT
+
+    REPORT --> HUMAN["Analyst hypotheses into human review<br/>attribution is NEVER automated"]
+```
 
 Full detail: [`docs/MECHANISMS.md`](docs/MECHANISMS.md).
 

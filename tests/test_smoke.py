@@ -195,7 +195,7 @@ def test_detection_is_deterministic(worlds, tmp_path):
 
 def test_report_never_claims_attribution(worlds, tmp_path):
     """The system produces coordination SUSPICION, never attribution. This is a
-    design invariant with legal weight (a false 'foreign agent' label is real
+    design invariant with legal weight (a false 'advanced organized operator' label is real
     harm), so it is enforced by test, not by discipline."""
     snap, truth = worlds["naive"]
     out = tmp_path / "prov"
