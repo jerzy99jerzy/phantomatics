@@ -11,10 +11,10 @@ genuinely open, extracted from the sprint documents.
 |---|---|
 | Coordination detection | 6 channels, bipartite core (sparse account×token, A = B·Bᵀ) |
 | Statistical null model | configuration-model surprise on every channel (account marginal, generalizes IDF); co-retweet timing null opt-in. Default gamma 0.25 (calibrated ceiling): no recovery regression, viral false-positive score cut ~20%, IRA recovery preserved |
-| L3 roles | origin / amplifier / bridge / target from retweet flow |
+| L3 roles | origin / amplifier / bridge / reach_out from retweet flow |
 | Meta-cluster | source-level coordination (defeats source-distribution evasion) |
 | Real IRA data | FiveThirtyEight adapter, recovery validation |
-| Test worlds | naive, adversarial, multi-origin, multi-narrative, Doppelganger |
+| Test worlds | naive, adversarial, multi-origin, multi-narrative, Doppelganger, viral-organic (negative control, empty positive set) |
 | Weight profiles | full_api / public_dump (scaffolding, not calibration) |
 | Engine consolidation | bipartite is the engine, pairwise as oracle (Debt-1/2/3 closed) |
 | Char-n-gram SimHash | investigated (sprint 9): negative result on LSH bands, kept opt-in `mode='char'`, word remains the default |

@@ -14,9 +14,10 @@ is behind them**, and tests itself against an adversary that adapts.
 ## What it does, and what it deliberately does not
 
 Phantomatics answers one question well: *given a snapshot of posts, which accounts
-are coordinating?* It does this by fusing five independent signals (shared
-sources, shared infrastructure, reused media, near-duplicate text, tight
-co-retweet timing) into a weighted graph and detecting dense communities.
+are coordinating?* It does this by fusing six independent signals (shared
+sources, shared infrastructure, reused media, near-duplicate text, shared
+hashtags, tight co-retweet timing) into a weighted graph and detecting dense
+communities.
 
 It **does not** tell you who runs those accounts. That step - attribution to a
 named actor - is the epistemically weakest and most consequential part of this
@@ -106,7 +107,8 @@ finds communities; each is scored by `density × corroboration × mass`, where t
 three factors block three distinct attacks (single-channel adaptation, detector
 poisoning, size dominance). Directed retweet flow then assigns roles: **origin**
 (seeder), **amplifier**, **bridge** (the laundering node where botnet content
-crosses into authentic reach), **target**. When an adversary distributes the
+crosses into authentic reach), **reach_out** (the authentic-looking account that
+picks the bridge up and carries it outward). When an adversary distributes the
 narrative across many sources to defeat the shared-source signal, the same
 projection one level up (**origin × narrative**) recovers the coordination, because
 the narrative is the payload and cannot be rotated.
@@ -178,7 +180,7 @@ Component view: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Mechanisms and m
 
 ## Adversary-adaptation testing
 
-The system is validated against three synthetic worlds of increasing difficulty,
+The system is validated against six synthetic worlds of increasing difficulty,
 each with explicit ground truth:
 
 | world | what it tests | recovery |
@@ -215,19 +217,20 @@ domain rotation is cheap. That reversal is why `shared_source` is weighted highe
 phantomatics/        the package
   schema.py          normalized event schema (the adapter boundary)
   adapters/          real-data adapters (IRA / FiveThirtyEight)
-  fixture.py         three synthetic worlds + ground truth
+  fixture.py         six synthetic worlds + ground truth
   channels.py        pairwise channels (test oracle only, not user-facing)
   text.py            SimHash / Hamming primitives
   bipartite.py       sparse account×token core (the efficient engine)
   detect.py          pairwise detection (correctness oracle for the bipartite engine)
   detect_bipartite.py  bipartite detection (the engine)
+  nullmodel.py       configuration-model surprise correction (Sprint 10)
   scoring.py         single home for weights + the scoring formula
   roles.py           L3 role assignment from directed retweet flow
   meta.py            origin-level meta-clustering (Sprint 4)
   evaluate.py        recovery vs ground truth
-  cli.py             fixture / detect / meta commands
+  cli.py             ingest / fixture / detect / meta commands
 tests/               end-to-end smoke tests (run through the CLI)
-tools/               sweep_roles.py (threshold calibration)
+tools/               sweep_roles.py, sprint10_sweep.py (parameter calibration)
 docs/                design notes and analysis
   ARCHITECTURE.md    per-block data-flow reference (the pipeline diagram legend)
   MECHANISMS.md      why the math is that math
